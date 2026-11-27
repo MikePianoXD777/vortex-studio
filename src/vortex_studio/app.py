@@ -70,6 +70,14 @@ def smoke_test(app: QApplication) -> int:
         fotos.session.dirty = False
         fotos.close()
         app.processEvents()
+
+        # Y el modo Diseño (gráficos animados), con su lienzo y su línea de tiempo.
+        from vortex_studio.ui.design.window import DesignWindow
+
+        diseno = DesignWindow()
+        app.processEvents()
+        diseno.close()
+        app.processEvents()
     except Exception:
         destino = os.environ.get("VORTEX_SMOKE_LOG")
         if destino:

@@ -292,7 +292,10 @@ class CompTimeline(QWidget):
             p.setPen(QPen(QColor(theme.BORDE_FUERTE), 1))
             p.drawLine(QPointF(x, RULER - 8), QPointF(x, RULER - 1))
             p.setPen(QColor(theme.TENUE))
-            etiqueta = f"{int(t // 60)}:{t % 60:04.1f}" if paso < 1 else f"{int(t // 60)}:{int(t % 60):02d}"
+            if paso >= 1:
+                etiqueta = f"{int(t // 60)}:{int(t % 60):02d}"
+            else:       # 0.25 necesita dos decimales; si no, «0.2» y «0.8» parecen mal puestos
+                etiqueta = f"{int(t // 60)}:{t % 60:0{5 if paso == 0.25 else 4}.{2 if paso == 0.25 else 1}f}"
             p.drawText(QPointF(x + 4, RULER - 11), etiqueta)
             for k in range(1, 4):
                 xm = self.x_for(t + paso * k / 4)
