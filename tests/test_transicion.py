@@ -74,11 +74,13 @@ def test_durante_el_cruce_se_componen_dos_capas(ventana, media):
     assert len(ventana._layers_at(corte)) == 2           # dentro
 
 
-def test_las_opacidades_del_cruce_suman_uno(ventana, media):
+def test_el_cruce_pinta_el_que_sale_entero_y_el_que_entra_con_el_avance(ventana, media):
+    """Como la Disolución cruzada de Premiere: nada se oscurece a la mitad."""
     primero, segundo = dos_clips(ventana, media)
     segundo.dissolve = 1.0
     capas = ventana._layers_at(segundo.start)
-    assert sum(capa[1] for capa in capas) == pytest.approx(1.0, abs=0.02)
+    assert capas[0][1] == pytest.approx(1.0, abs=0.02)      # el que sale, entero
+    assert capas[1][1] == pytest.approx(0.5, abs=0.02)      # el que entra, a la mitad
 
 
 def test_el_cruce_cambia_la_imagen(ventana, media):

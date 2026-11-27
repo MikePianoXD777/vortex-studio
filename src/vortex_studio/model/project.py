@@ -566,8 +566,9 @@ class Sequence:
         """Lo que hay que pintar en ese instante, de la pista más baja arriba.
 
         Cada entrada es `(clip, peso)`. Normalmente el peso es 1; durante
-        una transición cruzada la pista aporta dos entradas cuyos pesos
-        suman 1.
+        una transición cruzada la pista aporta dos entradas: el que sale
+        a peso 1 y el que entra encima con `avance`, como la Disolución
+        cruzada de Premiere (con pesos que sumaran 1 la mitad se oscurecía).
 
         Antes solo se pintaba la pista más alta con material, así que poner
         algo en V2 hacía desaparecer V1 por completo — no había manera de
@@ -609,7 +610,7 @@ class Sequence:
                 color = DIP_COLORS.get(tipo)
                 if color is None:
                     capas.append((entrante, avance))
-                    capas.append((saliente, 1.0 - avance))
+                    capas.append((saliente, 1.0))
                     continue
                 if avance < 0.5:
                     visible, cubierta = saliente, avance * 2.0

@@ -160,6 +160,14 @@ def test_el_fundido_a_negro_sigue_igual(ventana, colores):
     assert media_de(cuadro_exportado(ventana, entra.start)).mean() < 8
 
 
+def test_la_cruzada_a_la_mitad_no_se_oscurece(ventana, colores):
+    salida, entra = par(ventana, colores, CROSS)
+    ventana._seek(entra.start)
+    for img in (ventana.preview.current_image(), cuadro_exportado(ventana, entra.start)):
+        m = media_de(img)
+        assert np.abs(m - (ROJO + AZUL) / 2).mean() < 6      # ~(125, 35, 125)
+
+
 def test_pila_con_marca_de_transicion():
     from vortex_studio.model import Sequence
 
