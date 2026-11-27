@@ -124,13 +124,15 @@ class ExportDialog(QDialog):
     FPS_CHOICES = (None, 24.0, 25.0, 30.0, 50.0, 60.0)
 
     def __init__(self, parent, start: float, end: float, sequence,
-                 default_path: Path | None = None, by_markers: bool = False) -> None:
+                 default_path: Path | None = None, by_markers: bool = False,
+                 base_dir: Path | None = None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Exportar")
         self.setMinimumWidth(560)
         self.setStyleSheet(ESTILO)
         self._sequence = sequence
         self._base = None
+        self._base_dir = Path(base_dir) if base_dir else None
         self._audio_forzado = False
         self._segundos = max(0.0, end - start)
         self._cargando = True
@@ -245,6 +247,11 @@ class ExportDialog(QDialog):
         if not by_markers:
             forma_salida.addRow("Nombre de salida", fila_salida)
         forma_salida.addRow(self._parallel)
+        self._nota_paralelo = QLabel("El render en paralelo codifica con el procesador (x264), "
+                                     "no con la tarjeta NVIDIA.")
+        self._nota_paralelo.setObjectName("nota")
+        self._nota_paralelo.setWordWrap(True)
+        forma_salida.addRow(self._nota_paralelo)
         tarjeta_salida = _tarjeta("Salida", forma_salida)
 
         # --- presets propios -------------------------------------------------
@@ -300,6 +307,7 @@ class ExportDialog(QDialog):
             combo.currentIndexChanged.connect(self._actualizar)
         self._bitrate.valueChanged.connect(self._actualizar)
         self._audio.toggled.connect(self._actualizar)
+        self._parallel.toggled.connect(self._actualizar)
         self._cargando = False
         self._preset_changed(self._preset.currentText())
 
@@ -410,7 +418,9 @@ class ExportDialog(QDialog):
         return self._codec.currentData() in codecs.AUDIO_CODECS
 
     def _hardware_elegido(self) -> bool:
-        return self._hay_nvenc and self._hardware.currentData() == "hardware"
+        """¿La exportación va a salir por la tarjeta? No si se pidió el render en paralelo."""
+        return (self._hay_nvenc and self._hardware.currentData() == "hardware"
+                and not self.parallel())
 
     def _actualizar(self, *_args) -> None:
         if self._cargando:
@@ -459,6 +469,9 @@ class ExportDialog(QDialog):
                 self._audio_forzado = False
             self._parallel.setEnabled(supports_parallel(preset))
             self._ok.setEnabled(True)
+
+        # El paralelo parte el video en segmentos de x264: la tarjeta no participa.
+        self._nota_paralelo.setVisible(self.parallel() and self._hay_nvenc)
 
         # La extensión de la ruta sigue al formato.
         ext = self._formato.currentData()
@@ -579,7 +592,14 @@ class ExportDialog(QDialog):
         if self._por_marcadores:
             return None
         texto = self._salida.text().strip()
-        return Path(texto).expanduser() if texto else None
+        if not texto:
+            return None
+        ruta = Path(texto).expanduser()
+        if not ruta.is_absolute():
+            # Una ruta relativa cuelga del proyecto (o de Videos), no de donde
+            # se haya abierto el editor.
+            ruta = (self._base_dir or Path.home() / "Videos") / ruta
+        return codecs.con_extension(ruta, self._formato.currentData())
 
     def quality(self) -> str:
         return self._quality.currentText()

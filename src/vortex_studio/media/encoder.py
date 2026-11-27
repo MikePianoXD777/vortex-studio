@@ -8,6 +8,7 @@ completo de un jalón produce la imagen inclinada clásica.
 
 from __future__ import annotations
 
+import itertools
 import os
 from fractions import Fraction
 from pathlib import Path
@@ -160,150 +161,242 @@ def export_video(
     if codec == codecs.GIF:
         if info is not None:
             info.update(encoder="gif", fallback=False)
-        return _export_gif(path, temporal, iter(frames), total, width, height, rate, progress)
-    cuadros = iter(frames)
-    primero = next(cuadros, None)
+        fuente = frames() if callable(frames) else frames
+        return _export_gif(path, temporal, iter(fuente), total, width, height, rate, progress)
+
+    if hardware:
+        codecs.reintentar_nvenc(codec)      # si la última falló, esta vez se vuelve a probar
     usar_hw = bool(hardware) and codecs.nvenc_available(codec)
     if info is not None:
         info["fallback"] = False
 
+    # Con una función en `frames` y `audio` se puede volver a empezar desde cero
+    # si NVENC falla a media exportación; con un iterador solo si falló antes de
+    # gastar más que el primer cuadro (lo común: el codificador ni abre).
+    primero = _VACIO
+    resto = None
+    if not callable(frames):
+        resto = iter(frames)
+        primero = next(resto, _VACIO)
+
     while True:
+        if callable(frames):
+            cuadros = iter(frames())
+        else:
+            cuadros = itertools.chain([] if primero is _VACIO else [primero], resto)
+        sonido = audio() if callable(audio) else audio
         try:
-            container, stream, sound, nombre = _abrir_salida(
-                temporal, codec, usar_hw, quality, bitrate_mbps, rate, width, height, options,
-                audio, audio_rate, audio_layout, audio_kbps)
-        except Exception:
-            if not usar_hw:
-                raise
-            temporal.unlink(missing_ok=True)       # NVENC no quiso ni abrir el flujo
+            _pasada(temporal, cuadros, total, width, height, rate, quality, progress, sonido,
+                    audio_rate, audio_layout, options, codec, usar_hw, bitrate_mbps, audio_kbps,
+                    info)
+            break
+        except _FalloNvenc as fallo:
+            temporal.unlink(missing_ok=True)
+            reintentable = callable(frames) or fallo.cuadros <= 1
+            if reintentable and not callable(audio) and audio is not None and fallo.cuadros > 1:
+                reintentable = False
+            if not reintentable:
+                raise fallo.causa from None
             codecs.marcar_nvenc_roto(codec)
             usar_hw = False
             if info is not None:
                 info["fallback"] = True
-            continue
-        closed = False
-        try:
-            # El primer cuadro es el que abre de verdad el codificador: si NVENC
-            # no puede, truena aquí y todavía no se ha escrito nada.
-            if primero is not None:
-                try:
-                    for packet in stream.encode(image_to_frame(primero, width, height)):
-                        container.mux(packet)
-                except Exception:
-                    if not (usar_hw and nombre in codecs.NVENC.values()):
-                        raise
-                    container.close()
-                    closed = True
-                    temporal.unlink(missing_ok=True)
-                    codecs.marcar_nvenc_roto(codec)
-                    usar_hw = False
-                    if info is not None:
-                        info["fallback"] = True
-                    continue
-            if info is not None:
-                info["encoder"] = nombre
-
-            if sound is not None and primero is not None:
-                sound.advance(1 / fps)
-            if progress is not None and primero is not None and not progress(1, total):
-                container.close()
-                closed = True
-                temporal.unlink(missing_ok=True)
-                raise Cancelled()
-
-            for index, image in enumerate(cuadros, start=1):
-                frame = image_to_frame(image, width, height)
-                for packet in stream.encode(frame):
-                    container.mux(packet)
-
-                # El audio se va escribiendo al parejo del video en vez de al
-                # final: así el muxer no tiene que retener en memoria todos los
-                # paquetes de imagen esperando a que llegue el sonido.
-                if sound is not None:
-                    sound.advance((index + 1) / fps)
-
-                if progress is not None and not progress(index + 1, total):
-                    container.close()
-                    closed = True
-                    temporal.unlink(missing_ok=True)
-                    raise Cancelled()
-
-            if sound is not None:
-                sound.finish()
-            for packet in stream.encode():   # vaciar lo que quede en el buffer
-                container.mux(packet)
-        except BaseException:
-            if not closed:
-                container.close()
-                closed = True
-            temporal.unlink(missing_ok=True)
-            raise
-        finally:
-            if not closed:
-                container.close()
-        break
 
     os.replace(temporal, path)
     return path
 
 
-def _export_gif(path: Path, temporal: Path, cuadros: Iterator, total: int, width: int,
-                height: int, rate: Fraction, progress) -> Path:
-    """GIF animado con una paleta pensada para todo el clip (`palettegen`/`paletteuse`).
+_VACIO = object()
 
-    La conversión a 256 colores que hace FFmpeg por su cuenta sale con bandas y
-    ruido; con la paleta calculada sobre todos los cuadros se ve limpio. Cuesta
-    tener los cuadros en el filtro hasta el final, y por eso el GIF es corto y
-    de lado chico (480 px de fábrica).
+
+class _FalloNvenc(Exception):
+    """El codificador de la tarjeta falló (al abrir o a medias): se puede seguir con software."""
+
+    def __init__(self, causa: BaseException, cuadros: int) -> None:
+        super().__init__(str(causa))
+        self.causa = causa
+        self.cuadros = cuadros       # cuántos cuadros se sacaron de la fuente
+
+
+def _codificar(stream, frame):
+    """Único lugar donde se llama al codificador (así las pruebas pueden hacerlo fallar)."""
+    return stream.encode(frame)
+
+
+def _pasada(temporal, cuadros, total, width, height, rate, quality, progress, audio, audio_rate,
+            audio_layout, options, codec, usar_hw, bitrate_mbps, audio_kbps, info) -> None:
+    """Una exportación completa al archivo temporal. Lanza `_FalloNvenc` si NVENC se cayó.
+
+    Solo cuentan como falla de la tarjeta los errores del codificador de FFmpeg:
+    un error al armar el cuadro, o del disco, no la marca como rota.
     """
-    base = Fraction(1) / rate
-    grafo = av.filter.Graph()
-    entrada = grafo.add_buffer(width=width, height=height, format="rgb24", time_base=base)
-    partir = grafo.add("split")
-    paleta = grafo.add("palettegen", args="stats_mode=diff")
-    pintar = grafo.add("paletteuse", args="dither=bayer:bayer_scale=5")
-    salida_f = grafo.add("buffersink")
-    entrada.link_to(partir)
-    partir.link_to(pintar, 0, 0)
-    partir.link_to(paleta, 1, 0)
-    paleta.link_to(pintar, 0, 1)
-    pintar.link_to(salida_f)
-    grafo.configure()
+    from vortex_studio.media import codecs
 
-    contenedor = av.open(str(temporal), mode="w")
-    cerrado = False
+    fps = float(rate)
     try:
-        flujo = contenedor.add_stream("gif", rate=rate)
-        flujo.width, flujo.height, flujo.pix_fmt = width, height, "pal8"
+        container, stream, sound, nombre = _abrir_salida(
+            temporal, codec, usar_hw, quality, bitrate_mbps, rate, width, height, options,
+            audio, audio_rate, audio_layout, audio_kbps)
+    except Exception as error:
+        if usar_hw and isinstance(error, (av.error.FFmpegError, ValueError)):
+            raise _FalloNvenc(error, 0) from error
+        raise
+    es_nvenc = usar_hw and nombre in codecs.NVENC.values()
+    if info is not None:
+        info["encoder"] = nombre
+
+    def codificar(frame, vistos):
+        try:
+            return list(_codificar(stream, frame))
+        except (av.error.FFmpegError, ValueError) as error:
+            if es_nvenc:
+                raise _FalloNvenc(error, vistos) from error
+            raise
+
+    closed = False
+    try:
         hechos = 0
-        for imagen in cuadros:
-            cuadro = image_to_frame(imagen, width, height)
-            cuadro.pts, cuadro.time_base = hechos, base
-            grafo.push(cuadro)
+        for image in cuadros:
             hechos += 1
+            frame = image_to_frame(image, width, height)
+            for packet in codificar(frame, hechos):
+                container.mux(packet)
+
+            # El audio se va escribiendo al parejo del video en vez de al
+            # final: así el muxer no tiene que retener en memoria todos los
+            # paquetes de imagen esperando a que llegue el sonido.
+            if sound is not None:
+                sound.advance(hechos / fps)
+
             if progress is not None and not progress(hechos, total):
+                container.close()
+                closed = True
+                temporal.unlink(missing_ok=True)
                 raise Cancelled()
-        grafo.push(None)
-        n = 0
-        while True:
-            try:
-                listo = salida_f.pull()
-            except (av.error.EOFError, av.error.BlockingIOError):
-                break
-            listo.pts, listo.time_base = n, base
-            n += 1
-            for paquete in flujo.encode(listo):
-                contenedor.mux(paquete)
-        for paquete in flujo.encode():
-            contenedor.mux(paquete)
+
+        if sound is not None:
+            sound.finish()
+        for packet in codificar(None, max(hechos, 2)):   # vaciar lo que quede en el buffer
+            container.mux(packet)
     except BaseException:
-        contenedor.close()
-        cerrado = True
+        if not closed:
+            container.close()
+            closed = True
         temporal.unlink(missing_ok=True)
         raise
     finally:
-        if not cerrado:
-            contenedor.close()
+        if not closed:
+            container.close()
+
+
+def _export_gif(path: Path, temporal: Path, cuadros: Iterator, total: int, width: int,
+                height: int, rate: Fraction, progress) -> Path:
+    """GIF animado con una paleta pensada para todo el clip, en dos pasadas.
+
+    La conversión a 256 colores que hace FFmpeg por su cuenta sale con bandas y
+    ruido; con una paleta calculada sobre todo el clip se ve limpio. Pero juntar
+    todos los cuadros en memoria para eso crecía sin límite:
+
+    1. los cuadros se van guardando en un archivo temporal (en disco, sin
+       comprimir) mientras `palettegen` solo acumula estadísticas de color;
+    2. se leen de vuelta de uno en uno y `paletteuse` los codifica con la paleta
+       ya hecha.
+
+    La memoria queda en un puñado de cuadros, dure lo que dure el GIF.
+    """
+    import tempfile
+
+    base = Fraction(1) / rate
+    g1 = av.filter.Graph()
+    ent1 = g1.add_buffer(width=width, height=height, format="rgb24", time_base=base)
+    gen = g1.add("palettegen", args="stats_mode=diff")
+    sal1 = g1.add("buffersink")
+    ent1.link_to(gen)
+    gen.link_to(sal1)
+    g1.configure()
+
+    contenedor = None
+    cerrado = False
+    with tempfile.TemporaryFile(prefix="vortex-gif-") as spool:
+        try:
+            # --- pasada 1: paleta + cuadros a disco
+            hechos = 0
+            tamano_cuadro = 0
+            for imagen in cuadros:
+                cuadro = image_to_frame(imagen, width, height)
+                datos = bytes(cuadro.planes[0])
+                tamano_cuadro = len(datos)
+                spool.write(datos)
+                cuadro.pts, cuadro.time_base = hechos, base
+                g1.push(cuadro)
+                try:
+                    sal1.pull()         # sin pedir salida, FFmpeg deja los cuadros en cola
+                except (av.error.EOFError, av.error.BlockingIOError):
+                    pass
+                hechos += 1
+                if progress is not None and not progress(hechos, total * 2):
+                    raise Cancelled()
+            if hechos == 0:
+                raise ValueError("No hay cuadros que escribir en el GIF.")
+            g1.push(None)
+            paleta = sal1.pull()
+
+            # --- pasada 2: leer de disco y pintar con esa paleta
+            g2 = av.filter.Graph()
+            ent_v = g2.add_buffer(width=width, height=height, format="rgb24", time_base=base)
+            ent_p = g2.add_buffer(width=paleta.width, height=paleta.height,
+                                  format=paleta.format.name, time_base=base)
+            pintar = g2.add("paletteuse", args="dither=bayer:bayer_scale=5")
+            sal2 = g2.add("buffersink")
+            ent_v.link_to(pintar, 0, 0)
+            ent_p.link_to(pintar, 0, 1)
+            pintar.link_to(sal2)
+            g2.configure()
+
+            contenedor = av.open(str(temporal), mode="w")
+            flujo = contenedor.add_stream("gif", rate=rate)
+            flujo.width, flujo.height, flujo.pix_fmt = width, height, "pal8"
+
+            salida_n = 0
+
+            def sacar():
+                nonlocal salida_n
+                while True:
+                    try:
+                        listo = sal2.pull()
+                    except (av.error.EOFError, av.error.BlockingIOError):
+                        return
+                    listo.pts, listo.time_base = salida_n, base
+                    salida_n += 1
+                    for paquete in flujo.encode(listo):
+                        contenedor.mux(paquete)
+
+            paleta.pts = 0
+            paleta.time_base = base
+            ent_p.push(paleta)
+            ent_p.push(None)
+            spool.seek(0)
+            for i in range(hechos):
+                cuadro = av.VideoFrame(width, height, "rgb24")
+                cuadro.planes[0].update(spool.read(tamano_cuadro))
+                cuadro.pts, cuadro.time_base = i, base
+                ent_v.push(cuadro)
+                sacar()
+                if progress is not None and not progress(hechos + i + 1, total * 2):
+                    raise Cancelled()
+            ent_v.push(None)
+            sacar()
+            for paquete in flujo.encode():
+                contenedor.mux(paquete)
+        except BaseException:
+            if contenedor is not None:
+                contenedor.close()
+                cerrado = True
+            temporal.unlink(missing_ok=True)
+            raise
+        finally:
+            if contenedor is not None and not cerrado:
+                contenedor.close()
     os.replace(temporal, path)
     return path
 

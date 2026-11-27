@@ -271,13 +271,15 @@ class RenderQueue(QObject):
         renderer = SequenceRenderer(secuencia, dict(job.media), resolve=resolver)
         info: dict = {}
         try:
+            # Funciones y no iteradores: si NVENC se cae a media exportación, el
+            # encoder vuelve a empezar con software y necesita los cuadros otra vez.
             export_video(
                 job.path,
-                renderer.frames(job.start, job.end, fps, (ancho, alto)),
+                lambda: renderer.frames(job.start, job.end, fps, (ancho, alto)),
                 job.total, ancho, alto, fps,
                 getattr(job.preset, "quality", None) or job.quality, avance,
-                AudioMixer(clips, **secuencia.audio_mix_options()).stream(job.start, job.end)
-                if job.with_audio and clips else None,
+                (lambda: AudioMixer(clips, **secuencia.audio_mix_options())
+                 .stream(job.start, job.end)) if job.with_audio and clips else None,
                 info=info, **args,
             )
         finally:

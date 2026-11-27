@@ -72,7 +72,9 @@ def audio_codec_for(extension: str) -> str:
 
 # --- detección de NVENC ----------------------------------------------------------
 
-_cache: dict[str, bool] = {}
+_cache: dict[str, bool] = {}      # solo se guarda lo que ya se vio funcionar
+_ausentes: set[str] = set()       # el FFmpeg de esta máquina ni trae ese codificador
+_rotos: set[str] = set()          # falló en una exportación: se reintenta al empezar la siguiente
 _candado = threading.Lock()
 
 
@@ -81,13 +83,19 @@ def nvenc_enabled() -> bool:
     return os.environ.get("VORTEX_NVENC", "1").strip().lower() not in ("0", "no", "false", "off")
 
 
-def _abrir_de_prueba(nombre: str) -> bool:
-    """Abre el codificador y le da un cuadro: lo único que dice si de verdad sirve."""
+def _existe(nombre: str) -> bool:
     if not HAS_PYAV:
         return False
     try:
         av.codec.Codec(nombre, "w")
+        return True
     except Exception:
+        return False
+
+
+def _abrir_de_prueba(nombre: str) -> bool:
+    """Abre el codificador y le da un cuadro: lo único que dice si de verdad sirve."""
+    if not _existe(nombre):
         return False
     try:
         contexto = av.CodecContext.create(nombre, "w")
@@ -107,27 +115,54 @@ def _abrir_de_prueba(nombre: str) -> bool:
 
 
 def nvenc_available(codec: str = H264) -> bool:
-    """¿Se puede codificar `codec` con la tarjeta NVIDIA? Se prueba una vez y se recuerda."""
+    """¿Se puede codificar `codec` con la tarjeta NVIDIA?
+
+    Un «sí» se recuerda. Un «no» solo se recuerda si el codificador ni existe:
+    que el driver estuviera ocupado un momento no debe dejar la tarjeta
+    apagada hasta cerrar el editor, así que ahí se vuelve a probar.
+    """
     nombre = NVENC.get(codec)
     if nombre is None or not nvenc_enabled():
         return False
     with _candado:
-        if nombre not in _cache:
-            _cache[nombre] = _abrir_de_prueba(nombre)
-        return _cache[nombre]
+        if nombre in _rotos or nombre in _ausentes:
+            return False
+        if _cache.get(nombre):
+            return True
+    if not _existe(nombre):
+        with _candado:
+            _ausentes.add(nombre)
+        return False
+    funciona = _abrir_de_prueba(nombre)
+    if funciona:
+        with _candado:
+            _cache[nombre] = True
+    return funciona
 
 
 def marcar_nvenc_roto(codec: str) -> None:
-    """Si falla a media exportación, que las siguientes ni lo intenten."""
+    """Falló a media exportación: no se vuelve a usar hasta que empiece otra (`reintentar_nvenc`)."""
     nombre = NVENC.get(codec)
     if nombre:
         with _candado:
-            _cache[nombre] = False
+            _cache.pop(nombre, None)
+            _rotos.add(nombre)
+
+
+def reintentar_nvenc(codec: str) -> None:
+    """Al empezar una exportación: si la última falló, se le da otra oportunidad."""
+    nombre = NVENC.get(codec)
+    if nombre:
+        with _candado:
+            _rotos.discard(nombre)
+            _cache.pop(nombre, None)
 
 
 def olvidar_deteccion() -> None:
     with _candado:
         _cache.clear()
+        _ausentes.clear()
+        _rotos.clear()
 
 
 def codificador(codec: str, hardware: bool) -> str:
@@ -262,3 +297,27 @@ def texto_tamano(n: int) -> str:
         mb = n / 1024 ** 2
         return f"{mb:.0f} MB" if mb >= 10 else f"{mb:.1f} MB"
     return f"{n / 1024 ** 3:.1f} GB"
+
+
+# --- extensión de la ruta de salida ----------------------------------------------
+
+_EXTENSIONES_CONOCIDAS = set(FORMATOS) | {".avi", ".webm", ".m4v", ".mpg", ".mpeg", ".mxf", ".wmv",
+                                          ".flv", ".mp3", ".ogg", ".flac", ".aac", ".ts"}
+
+
+def con_extension(path, extension: str):
+    """Le pone la extensión del formato sin comerse el nombre ni duplicarla.
+
+    «video.mov» con MP4 da «video.mp4». Pero «corte final v1.2» no pierde el
+    «.2»: solo se reemplaza lo que de verdad es una extensión de video o audio.
+    """
+    from pathlib import Path
+
+    path = Path(path)
+    extension = extension.lower()
+    sufijo = path.suffix.lower()
+    if sufijo == extension:
+        return path
+    if sufijo in _EXTENSIONES_CONOCIDAS:
+        return path.with_suffix(extension)
+    return Path(f"{path}{extension}")

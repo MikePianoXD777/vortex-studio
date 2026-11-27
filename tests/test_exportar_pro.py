@@ -254,11 +254,13 @@ def test_la_cola_cae_a_software_y_lo_anota(tmp_path, ventana, media, monkeypatch
     assert leer(tmp_path / "cola.mp4")["video"] == "h264"
 
 
-def test_a_la_segunda_falla_ya_no_se_intenta_nvenc(tmp_path, monkeypatch):
+def test_una_falla_apaga_nvenc_solo_hasta_que_empiece_otra_exportacion(monkeypatch):
     monkeypatch.setattr(codecs, "_abrir_de_prueba", lambda nombre: True)
     assert codecs.nvenc_available("h264")
     codecs.marcar_nvenc_roto("h264")
     assert not codecs.nvenc_available("h264")
+    codecs.reintentar_nvenc("h264")             # lo que hace export_video al empezar
+    assert codecs.nvenc_available("h264")
 
 
 # --- tamaño estimado --------------------------------------------------------------
@@ -450,3 +452,208 @@ def test_los_presets_propios_nuevos_se_guardan_y_no_pisan_los_de_fabrica():
         save_user_preset(replace(propio, name="YouTube 1080p"))
     with pytest.raises(ValueError):
         save_user_preset(replace(propio, name="ProRes 422 HQ"))
+
+
+# --- correcciones de la revisión --------------------------------------------------
+
+def test_el_gif_no_junta_los_cuadros_en_memoria(tmp_path):
+    """300 cuadros a 854×480 son ~370 MB: la memoria no puede crecer con la duración."""
+    import os
+    import subprocess
+    import sys
+
+    codigo = f"""
+import sys
+from PySide6.QtGui import QColor, QImage, QPainter
+from vortex_studio.media.encoder import export_video
+
+def pico():
+    for linea in open('/proc/self/status'):
+        if linea.startswith('VmHWM'):
+            return int(linea.split()[1]) / 1024
+
+def cuadros(n):
+    for i in range(n):
+        im = QImage(854, 480, QImage.Format_RGB888)
+        im.fill(QColor(i % 255, 100, 200 - i % 200))
+        p = QPainter(im); p.fillRect(i * 3 % 854, 10, 60, 60, QColor('yellow')); p.end()
+        yield im
+
+export_video(r'{tmp_path / "calienta.gif"}', cuadros(3), 3, 854, 480, 20, codec='gif')
+base = pico()
+export_video(r'{tmp_path / "grande.gif"}', cuadros(300), 300, 854, 480, 20, codec='gif')
+print('DELTA', pico() - base)
+"""
+    salida = subprocess.run([sys.executable, "-c", codigo], env=dict(os.environ),
+                            capture_output=True, text=True, timeout=240)
+    assert salida.returncode == 0, salida.stderr[-500:]
+    delta = float(salida.stdout.split("DELTA")[1])
+    assert delta < 100, f"el GIF subió {delta:.0f} MB"
+    with av.open(str(tmp_path / "grande.gif")) as c:
+        assert sum(1 for _ in c.decode(video=0)) == 300
+
+
+def test_el_gif_cancelado_no_deja_archivos(tmp_path):
+    from vortex_studio.media.encoder import Cancelled
+
+    with pytest.raises(Cancelled):
+        export_video(tmp_path / "c.gif", frames(20, 160, 90), 20, 160, 90, 10, codec="gif",
+                     progress=lambda hecho, total: hecho < 5)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_un_error_de_la_fuente_no_marca_nvenc_como_roto(tmp_path, monkeypatch):
+    monkeypatch.setattr(codecs, "_abrir_de_prueba", lambda nombre: True)
+    assert codecs.nvenc_available("h264")
+
+    def fuente_rota():
+        raise RuntimeError("la fuente se cayó")
+        yield
+
+    with pytest.raises(RuntimeError, match="fuente"):
+        export_video(tmp_path / "r.mp4", fuente_rota(), 5, 320, 180, 30,
+                     codec="h264", hardware=True)
+    assert codecs.nvenc_available("h264")
+    assert not list(tmp_path.glob("*.parte*"))
+
+
+def test_un_no_pasajero_de_la_prueba_no_queda_en_cache(monkeypatch):
+    monkeypatch.setattr(codecs, "_existe", lambda nombre: True)
+    monkeypatch.setattr(codecs, "_abrir_de_prueba", lambda nombre: False)
+    assert not codecs.nvenc_available("h264")
+    monkeypatch.setattr(codecs, "_abrir_de_prueba", lambda nombre: True)   # el driver se liberó
+    assert codecs.nvenc_available("h264")
+
+
+@pytest.mark.skipif(not codecs.nvenc_available("h264"), reason="Esta máquina no tiene NVENC")
+def test_si_nvenc_cae_a_media_exportacion_se_repite_con_software(tmp_path, monkeypatch):
+    from vortex_studio.media import encoder
+
+    original = encoder._codificar
+    cuenta = {"n": 0}
+
+    def cae(stream, frame):
+        if stream.codec_context.name.endswith("nvenc"):
+            cuenta["n"] += 1
+            if cuenta["n"] == 6:
+                raise ValueError("NVENC se cayó a media exportación")
+        return original(stream, frame)
+
+    monkeypatch.setattr(encoder, "_codificar", cae)
+    info = {}
+    destino = tmp_path / "mitad.mp4"
+    export_video(destino, lambda: frames(20, 320, 180), 20, 320, 180, 30, info=info,
+                 codec="h264", hardware=True)
+    assert info["fallback"] and info["encoder"] == "libx264"
+    assert leer(destino)["cuadros"] == 20                    # el video completo, no la mitad
+    assert not list(tmp_path.glob("*.parte*"))
+    assert not codecs.nvenc_available("h264")                # quedó apuntada la falla
+
+    # Con un iterador (que no se puede rebobinar) el error sube en vez de salir truncado.
+    cuenta["n"] = 0
+    codecs.olvidar_deteccion()
+    with pytest.raises(ValueError, match="NVENC"):
+        export_video(tmp_path / "iter.mp4", frames(20, 320, 180), 20, 320, 180, 30,
+                     codec="h264", hardware=True)
+    assert not list((tmp_path).glob("iter*"))
+
+
+@pytest.mark.skipif(not codecs.nvenc_available("h264"), reason="Esta máquina no tiene NVENC")
+def test_cada_exportacion_vuelve_a_probar_nvenc(tmp_path):
+    codecs.marcar_nvenc_roto("h264")
+    info = {}
+    export_video(tmp_path / "otra.mp4", frames(10, 320, 180), 10, 320, 180, 30, info=info,
+                 codec="h264", hardware=True)
+    assert info["encoder"] == "h264_nvenc" and not info["fallback"]
+
+
+def test_exportar_por_marcadores_no_pisa_lo_que_ya_existe(tmp_path, ventana, media):
+    ventana._place_video(media["mudo"])
+    ventana._seek(0.0)
+    ventana.add_marker("Uno")
+    ventana._seek(1.0)
+    ventana.add_marker("Dos")
+    previo = tmp_path / "01 - Uno.mp4"
+    previo.write_bytes(b"entrega anterior")
+    trabajos = ventana.queue_marker_exports(tmp_path, by_name("Tamaño de la secuencia"),
+                                            "Borrador", False)
+    assert [t.path.name for t in trabajos] == ["01 - Uno (2).mp4", "02 - Dos.mp4"]
+    assert ventana.render_queue.wait(120)
+    assert previo.read_bytes() == b"entrega anterior"
+    assert "(2)" in ventana.statusBar().currentMessage()
+
+
+def test_exportar_por_marcadores_no_pisa_el_material_del_proyecto(tmp_path, ventana, media,
+                                                                 monkeypatch):
+    ventana._place_video(media["mudo"])
+    ventana._seek(0.0)
+    ventana.add_marker("Uno")
+    ventana._seek(1.0)
+    ventana.add_marker("Dos")
+    en_uso = tmp_path / "01 - Uno.mp4"
+    monkeypatch.setattr(type(ventana), "_media_in_use",
+                        lambda self, destino: destino == en_uso)
+    trabajos = ventana.queue_marker_exports(tmp_path, by_name("Tamaño de la secuencia"),
+                                            "Borrador", False)
+    assert trabajos[0].path.name == "01 - Uno (2).mp4"
+    ventana.render_queue.wait(120)
+
+
+def test_un_preset_propio_con_nombre_de_fabrica_se_renombra(tmp_path):
+    presets_path().parent.mkdir(parents=True, exist_ok=True)
+    presets_path().write_text(
+        '[{"name": "YouTube 1080p", "kind": "video", "short_side": 720, "extension": ".mp4",'
+        ' "description": "mío", "quality": "Alta", "fps": 24.0},'
+        ' {"name": "YouTube 1080p (propio)", "kind": "video", "short_side": 480,'
+        '  "extension": ".mp4", "description": "otro", "quality": null, "fps": null}]',
+        encoding="utf-8")
+    nombres = [p.name for p in all_presets()]
+    assert nombres.count("YouTube 1080p") == 1
+    assert by_name("YouTube 1080p").bitrate_mbps == 16.0 and not by_name("YouTube 1080p").user
+    mio = by_name("YouTube 1080p (propio)")
+    assert mio.user and mio.short_side == 720 and mio.fps == 24.0
+    assert by_name("YouTube 1080p (propio) (propio)").short_side == 480
+
+
+def test_la_extension_se_cambia_no_se_duplica(tmp_path, ventana, media):
+    from pathlib import Path
+
+    assert codecs.con_extension(Path("video.mov"), ".mp4") == Path("video.mp4")
+    assert codecs.con_extension(Path("video.mp4"), ".mp4") == Path("video.mp4")
+    assert codecs.con_extension(Path("corte final v1.2"), ".mp4") == Path("corte final v1.2.mp4")
+    assert codecs.con_extension(Path("sin_extension"), ".mov") == Path("sin_extension.mov")
+    from vortex_studio.ui.main_window import _con_extension
+
+    assert _con_extension(Path("a/video.mkv"), ".mp4") == Path("a/video.mp4")
+
+    ventana._place_video(media["mudo"])
+    dialogo = ExportDialog(ventana, 0.0, 2.0, ventana.sequence, base_dir=tmp_path)
+    dialogo._salida.setText(str(tmp_path / "video.mov"))
+    assert dialogo.output_path() == tmp_path / "video.mp4"
+    dialogo._salida.setText(str(tmp_path / "sin"))
+    assert dialogo.output_path() == tmp_path / "sin.mp4"
+
+
+def test_las_rutas_relativas_cuelgan_del_proyecto(tmp_path, ventana, media):
+    from pathlib import Path
+
+    ventana._place_video(media["mudo"])
+    ventana._path = tmp_path / "proyecto.vortex"
+    assert ventana._export_base_dir() == tmp_path
+    dialogo = ExportDialog(ventana, 0.0, 2.0, ventana.sequence, base_dir=ventana._export_base_dir())
+    dialogo._salida.setText("entregas/final")
+    assert dialogo.output_path() == tmp_path / "entregas" / "final.mp4"
+    ventana._path = None
+    assert ventana._export_base_dir() in (Path.home() / "Videos", Path.home())
+
+
+@pytest.mark.skipif(not codecs.nvenc_available("h264"), reason="Esta máquina no tiene NVENC")
+def test_el_dialogo_avisa_que_el_paralelo_no_usa_nvenc(ventana, media):
+    ventana._place_video(media["mudo"])
+    dialogo = ExportDialog(ventana, 0.0, 6.0, ventana.sequence)
+    dialogo._preset.setCurrentText("H.264 1080p")
+    assert "NVIDIA" in dialogo._resumen.text() and dialogo._nota_paralelo.isHidden()
+    dialogo._parallel.setChecked(True)
+    assert not dialogo._nota_paralelo.isHidden()
+    assert "procesador" in dialogo._nota_paralelo.text()
+    assert "NVIDIA" not in dialogo._resumen.text()

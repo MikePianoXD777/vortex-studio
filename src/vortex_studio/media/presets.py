@@ -106,13 +106,21 @@ def user_presets() -> list[ExportPreset]:
         return []
     salida = []
     nombres_fabrica = {p.name for p in PRESETS}
+    usados = set(nombres_fabrica)
     for fila in filas if isinstance(filas, list) else []:
         try:
             preset = ExportPreset(**{**fila, "user": True})
         except TypeError:
             continue            # un preset de una versión futura con campos raros
-        if preset.name not in nombres_fabrica:
-            salida.append(preset)
+        if preset.name in usados:
+            # Uno propio con nombre de fábrica (de antes de los presets de Media
+            # Encoder) no se pierde ni pisa al de fábrica: pasa a llamarse «… (propio)».
+            nombre = f"{preset.name} (propio)"
+            while nombre in usados:
+                nombre += " (propio)"
+            preset = ExportPreset(**{**asdict(preset), "name": nombre})
+        usados.add(preset.name)
+        salida.append(preset)
     return salida
 
 

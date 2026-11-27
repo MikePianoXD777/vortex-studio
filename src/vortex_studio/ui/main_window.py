@@ -1871,7 +1871,8 @@ class MainWindow(QMainWindow):
 
         start, end = self._range()
         options = ExportDialog(self, start, end, self.sequence,
-                               default_path=self._default_export_path())
+                               default_path=self._default_export_path(),
+                               base_dir=self._export_base_dir())
         if options.exec() != QDialog.Accepted:
             return
 
@@ -1910,12 +1911,18 @@ class MainWindow(QMainWindow):
                           options.quality(), options.with_audio(), preset,
                           parallel=options.parallel())
 
+    def _export_base_dir(self) -> Path:
+        """Contra qué carpeta se resuelve una ruta relativa: la del proyecto, o ~/Videos."""
+        if self._path:
+            return Path(self._path).parent
+        videos = Path.home() / "Videos"
+        return videos if videos.is_dir() else Path.home()
+
     def _default_export_path(self) -> Path:
         """Dónde propone Exportar guardar: junto al proyecto, o en Videos si aún no se guarda."""
         if self._path:
             return Path(self._path).with_suffix(".mp4")
-        videos = Path.home() / "Videos"
-        return (videos if videos.is_dir() else Path.home()) / "video.mp4"
+        return self._export_base_dir() / "video.mp4"
 
     def _media_in_use(self, destino: Path) -> bool:
         """¿Ese archivo es material de algún clip del proyecto?"""
@@ -1982,9 +1989,27 @@ class MainWindow(QMainWindow):
         if not tramos:
             self.statusBar().showMessage("No hay marcadores en el tramo.", 5000)
             return []
-        trabajos = [self.queue_export(Path(folder) / f"{nombre}{preset.extension}",
-                                      tramo.start, tramo.end, quality, with_audio, preset)
-                    for tramo, nombre in zip(tramos, numbered_names(tramos))]
+        # Ningún tramo pisa un archivo que ya existe, que es material del proyecto o que
+        # otro tramo de este mismo lote va a escribir: se le pone « (2)», « (3)»…
+        ocupados: set[Path] = set()
+        renombrados = 0
+        trabajos = []
+        for tramo, nombre in zip(tramos, numbered_names(tramos)):
+            destino = Path(folder) / f"{nombre}{preset.extension}"
+            n = 1
+            while destino.exists() or destino in ocupados or self._media_in_use(destino):
+                n += 1
+                destino = Path(folder) / f"{nombre} ({n}){preset.extension}"
+            if n > 1:
+                renombrados += 1
+            ocupados.add(destino)
+            trabajos.append(self.queue_export(destino, tramo.start, tramo.end, quality,
+                                              with_audio, preset))
+        if renombrados:
+            self.statusBar().showMessage(
+                f"{renombrados} archivo{'s' if renombrados != 1 else ''} ya existía"
+                f"{'n' if renombrados != 1 else ''}: se guardó con « (2)» para no pisarlo.", 8000)
+            return trabajos
         self.statusBar().showMessage(f"{len(trabajos)} tramos en la cola de render.", 6000)
         return trabajos
 
@@ -2098,16 +2123,15 @@ class MainWindow(QMainWindow):
         try:
             export_video(
                 path,
-                self._frames(start, end, fps, (ancho, alto)),
+                lambda: self._frames(start, end, fps, (ancho, alto)),
                 total,
                 ancho,
                 alto,
                 fps,
                 quality,
                 report,
-                AudioMixer(self._audio_clips(), **self.sequence.audio_mix_options())
-                .stream(start, end)
-                if with_audio and self._audio_clips() else None,
+                (lambda: AudioMixer(self._audio_clips(), **self.sequence.audio_mix_options())
+                 .stream(start, end)) if with_audio and self._audio_clips() else None,
                 **encode_args(preset),
             )
         except Cancelled:
@@ -4147,12 +4171,14 @@ def output_filter(extension: str) -> str:
 
 
 def _con_extension(path: Path, extension: str) -> Path:
-    """Le pone la extensión sin comerse el nombre.
+    """Le pone la extensión sin comerse el nombre ni duplicarla.
 
-    `with_suffix` toma todo lo que va tras el último punto como extensión:
-    «corte final v1.2» salía como «corte final v1.mp4», otro archivo.
+    «corte final v1.2» sigue siendo «corte final v1.2.mp4» (no es una extensión
+    de video), pero «video.mov» con MP4 da «video.mp4». Ver `codecs.con_extension`.
     """
-    return path if path.suffix.lower() == extension.lower() else Path(f"{path}{extension}")
+    from vortex_studio.media.codecs import con_extension
+
+    return con_extension(path, extension)
 
 
 def open_error_text(error) -> str:
