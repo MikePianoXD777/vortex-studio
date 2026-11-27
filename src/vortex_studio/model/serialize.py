@@ -147,6 +147,13 @@ def _sane(item) -> None:
         item.speed = min(SPEED_MAX, abs(_number(item.speed, 1.0)))
         item.gain = _number(item.gain, 1.0, 0.0)
         item.dissolve = _number(item.dissolve, 0.0, 0.0)
+        # Tipo y dirección de la transición: texto de la lista, o la cruzada.
+        from vortex_studio.model import transitions as _tr
+        if not isinstance(item.transition, str) or item.transition not in (
+                _tr.TRANSITIONS + _tr.AUDIO_KINDS):
+            item.transition = _tr.CROSS
+        item.transition_dir = (_tr.valid_direction(item.transition, item.transition_dir)
+                               if isinstance(item.transition_dir, str) else "")
         item.markers = list(item.markers) if isinstance(item.markers, list) else []
         if item.interpolation not in SAMPLINGS:
             item.interpolation = SAMPLE_NEAREST

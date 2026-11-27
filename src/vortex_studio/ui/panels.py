@@ -57,6 +57,7 @@ from vortex_studio.model import (
     Title,
 )
 from vortex_studio.model.animation import DEFAULT_TIME
+from vortex_studio.model.transitions import AUDIO_KINDS, directions_of, valid_direction
 from vortex_studio.model.color import (
     BRIGHTNESS,
     CHANNELS,
@@ -1011,6 +1012,10 @@ class ClipPanel(Page):
         self._transition.setToolTip("Cruzada mezcla los dos clips; a negro o a blanco "
                                     "pasan por ese color")
         self._transition.currentTextChanged.connect(self._transition_changed)
+        self._direction = QComboBox()
+        self._direction.setToolTip("Hacia dónde va la transición")
+        self._direction.currentTextChanged.connect(self._direction_changed)
+        self._direction.hide()
 
         # La lista de tres modos sigue siendo la que manda; se ve como dos
         # interruptores, que es como se piensa: ¿mantengo el tono?, ¿lo callo?
@@ -1044,7 +1049,7 @@ class ClipPanel(Page):
         self._set_content(column(
             self._name,
             section("Fundidos"), self._fade_in, self._fade_out,
-            section("Transición"), self._transition, self._dissolve,
+            section("Transición"), self._transition, self._direction, self._dissolve,
             section("Tiempo"), self._speed, self._keep_pitch, self._mute_audio,
             self._audio_mode, interp_label, self._interp,
             section("Audio"), self._gain,
@@ -1087,8 +1092,11 @@ class ClipPanel(Page):
         es_clip = tiene and hasattr(item, "speed")
         self._fade_in.setEnabled(tiene)
         self._fade_out.setEnabled(tiene)
-        self._dissolve.setEnabled(es_clip and not es_audio)
-        self._transition.setEnabled(es_clip and not es_audio)
+        self._dissolve.setEnabled(es_clip)
+        self._transition.setEnabled(es_clip)
+        # Un clip de audio solo tiene la curva del fundido cruzado; uno de
+        # video, las transiciones de imagen.
+        self._fill_transition_kinds(es_audio and es_clip)
         self._speed.setEnabled(es_clip)
         self._audio_mode.setEnabled(es_clip)
         self._interp.setEnabled(es_clip and not es_audio)
@@ -1101,8 +1109,11 @@ class ClipPanel(Page):
                 self._dissolve.set_value(int(round(item.dissolve * 10)))
                 self._speed.set_value(int(round(item.speed * 100)))
                 self._gain.set_value(int(round(item.gain * 100)))
+                lista = AUDIO_KINDS if es_audio else TRANSITIONS
                 self._transition.setCurrentText(item.transition if item.transition
-                                                in TRANSITIONS else TRANSITIONS[0])
+                                                in lista else lista[0])
+                self._fill_directions(item.transition, getattr(item, "transition_dir", ""),
+                                      es_audio)
                 self._audio_mode.setCurrentText(item.audio_mode if item.audio_mode
                                                 in AUDIO_MODES else AUDIO_MODES[0])
                 self._interp.setCurrentText(getattr(item, "interpolation", SAMPLE_NEAREST))
@@ -1143,11 +1154,45 @@ class ClipPanel(Page):
         self._describe()
         self.changed.emit()
 
+    def _fill_transition_kinds(self, audio: bool) -> None:
+        """La lista de tipos: de imagen, o las curvas del fundido de audio."""
+        lista = AUDIO_KINDS if audio else TRANSITIONS
+        actuales = [self._transition.itemText(i) for i in range(self._transition.count())]
+        if actuales != list(lista):
+            self._transition.blockSignals(True)
+            self._transition.clear()
+            self._transition.addItems(lista)
+            self._transition.blockSignals(False)
+
+    def _fill_directions(self, kind: str, actual: str, es_audio: bool = False) -> None:
+        """El selector de dirección: solo si ese tipo la tiene."""
+        opciones = () if es_audio else directions_of(kind)
+        self._direction.blockSignals(True)
+        self._direction.clear()
+        self._direction.addItems([d.capitalize() for d in opciones])
+        if opciones:
+            self._direction.setCurrentIndex(opciones.index(valid_direction(kind, actual)))
+        self._direction.blockSignals(False)
+        self._direction.setVisible(bool(opciones))
+        self._direction.setEnabled(bool(opciones) and self._transition.isEnabled())
+
     def _transition_changed(self, nombre: str) -> None:
         if self._loading or self._item is None or not hasattr(self._item, "transition"):
             return
         self._item.transition = nombre
+        es_audio = nombre in AUDIO_KINDS
+        self._item.transition_dir = "" if es_audio else valid_direction(nombre, "")
+        self._fill_directions(nombre, self._item.transition_dir, es_audio)
         self.committed.emit(f"Transición {nombre.lower()}")
+
+    def _direction_changed(self, texto: str) -> None:
+        if self._loading or self._item is None or not hasattr(self._item, "transition_dir"):
+            return
+        nueva = valid_direction(self._item.transition, texto.lower())
+        if nueva == self._item.transition_dir:
+            return
+        self._item.transition_dir = nueva
+        self.committed.emit(f"Transición hacia {nueva}")
 
     def _audio_mode_changed(self, nombre: str) -> None:
         if self._loading or self._item is None or not hasattr(self._item, "audio_mode"):

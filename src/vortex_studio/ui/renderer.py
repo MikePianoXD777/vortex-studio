@@ -26,6 +26,7 @@ from vortex_studio.model.media import lookup
 from vortex_studio.model.overlays import AdjustmentLayer
 from vortex_studio.model.multicam import MulticamClip, angle_at, angle_count, angle_view
 from vortex_studio.model.project import SAMPLE_NEAREST, Fill, NestedClip
+from vortex_studio.model.transitions import TransitionOp
 from vortex_studio.ui.imagenes import load_image
 from vortex_studio.ui.compositor import Layer, compose, framing_of
 
@@ -64,6 +65,24 @@ def inside(clip, t: float) -> float:
     sin el recorte se le pediría al archivo algo que no tiene.
     """
     return min(max(t, clip.start), clip.end - 1e-6)
+
+
+def material_time(clip, t: float) -> float:
+    """El segundo del archivo que le toca a ese clip en el instante `t` de la pista.
+
+    Dentro del clip es `source_time`. Durante una transición, `t` cae fuera de
+    su tramo (el entrante antes de empezar, el saliente después de acabar):
+    ahí se lee el material real que el archivo tiene más allá del borde, como
+    las colas (handles) de Premiere, en vez de congelar el cuadro. Solo se
+    congela cuando no hay más material: antes del segundo 0 del archivo, o
+    pasado su final (el decodificador entrega entonces su último cuadro).
+    Las anidadas se quedan recortadas: su hija no tiene colas.
+    """
+    if isinstance(clip, NestedClip):
+        return clip.source_time(inside(clip, t))
+    if clip.start <= t < clip.end:
+        return clip.source_time(t)
+    return max(0.0, clip.source_time(t))
 
 
 def local_in(item, t: float) -> float:
@@ -108,6 +127,11 @@ def adjustment_layer(capa, t: float, weight: float) -> Layer:
 
 def fill_layer(fill: Fill, weight: float) -> Layer:
     return Layer(None, weight, None, "Normal", None, fill.color, None)
+
+
+def transition_layer(op: TransitionOp) -> Layer:
+    """La marca de una transición de mezcla: no pinta, el compositor la resuelve."""
+    return Layer(None, 1.0, None, "Normal", None, None, None, None, op)
 
 
 class SequenceRenderer:
@@ -178,7 +202,7 @@ class SequenceRenderer:
             fuente = self.sources.get(id(clip), clip.source)
             color = animate.view(clip, local_in(clip, t)).color
             vista = animate.view(clip, local_in(clip, t))
-            momento = clip.source_time(inside(clip, t))
+            momento = material_time(clip, t)
             llave = getattr(vista, "chroma", None)
             llave = llave if llave is not None and llave.is_on else None
             muestreo = getattr(clip, "interpolation", SAMPLE_NEAREST)
@@ -193,7 +217,9 @@ class SequenceRenderer:
     def layers(self, t: float) -> list[Layer]:
         capas = []
         for item, peso in self.stack(t):
-            if isinstance(item, Fill):
+            if isinstance(item, TransitionOp):
+                capas.append(transition_layer(item))
+            elif isinstance(item, Fill):
                 capas.append(fill_layer(item, peso))
             elif isinstance(item, AdjustmentLayer):
                 capas.append(adjustment_layer(item, t, peso))

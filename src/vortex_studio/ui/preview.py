@@ -56,8 +56,12 @@ class PreviewWidget(QWidget):
         Cada capa es (cuadro, opacidad) y opcionalmente su transformación.
         """
         # Una capa de color liso (fundido a negro) no trae cuadro y sí cuenta.
+        # Con una transición de mezcla no se filtra nada: sus dos capas
+        # anteriores tienen que seguir ahí aunque a una le falte el cuadro.
+        hay_transicion = any(len(capa) > 8 and capa[8] is not None for capa in layers)
         self._layers = [capa for capa in layers
-                        if capa[0] is not None or (len(capa) > 5 and capa[5] is not None)
+                        if hay_transicion or capa[0] is not None
+                        or (len(capa) > 5 and capa[5] is not None)
                         or (len(capa) > 7 and capa[7] is not None)]
         self.update()
 
@@ -116,7 +120,8 @@ class PreviewWidget(QWidget):
         if self._layers:
             target = self._fit(self._aspect)
             painter.fillRect(target, LETTERBOX)
-            if any(len(c) > 7 and c[7] is not None for c in self._layers):
+            if any((len(c) > 7 and c[7] is not None) or (len(c) > 8 and c[8] is not None)
+                   for c in self._layers):
                 # Una capa de ajuste corrige lo ya pintado, y eso solo se puede
                 # sobre una imagen: se compone al tamaño en pantalla y se pinta.
                 imagen = compose(max(1, int(target.width())), max(1, int(target.height())),

@@ -34,6 +34,7 @@ from vortex_studio.model import animate
 from vortex_studio.model.commands import link_offset, overwrite
 from vortex_studio.model.commands import slip as slip_clip
 from vortex_studio.model.project import DIP_BLACK, DIP_WHITE
+from vortex_studio.model.transitions import TRANSITION_MIME, decode_drag
 from vortex_studio.ui import theme
 from vortex_studio.ui.waveforms import WaveformCache
 from vortex_studio.ui.widgets import draw_icon
@@ -194,6 +195,7 @@ class TimelineWidget(QWidget):
     track_toggled = Signal(object, str)  # pista, interruptor
     marker_activated = Signal(object, object)   # marcador, dueño (None = secuencia)
     media_dropped = Signal(object, float, int)  # ruta, tiempo, pista
+    transition_dropped = Signal(str, str, bool, float, int)  # tipo, dirección, ¿audio?, tiempo, pista
     clip_activated = Signal(object)             # doble clic sobre un elemento
     view_changed = Signal()                     # cambió el zoom o el desplazamiento
 
@@ -821,7 +823,7 @@ class TimelineWidget(QWidget):
                 continue
 
             painter.setPen(QPen(DISSOLVE_EDGE, 1))
-            painter.setBrush(DIP_FILLS.get(getattr(clip, "transition", ""), DISSOLVE))
+            painter.setBrush(DIP_FILLS.get(str(getattr(clip, "transition", "")), DISSOLVE))
             painter.drawRect(rect)
 
             # El moño: dos diagonales cruzadas, como en cualquier editor.
@@ -1608,16 +1610,30 @@ class TimelineWidget(QWidget):
         return []
 
     def dragEnterEvent(self, event) -> None:
-        if self._dropped_paths(event.mimeData()):
+        if event.mimeData().hasFormat(TRANSITION_MIME):     # transición del panel Efectos
+            event.acceptProposedAction()
+        elif self._dropped_paths(event.mimeData()):
             event.acceptProposedAction()
         else:
             event.ignore()
 
     def dragMoveEvent(self, event) -> None:
-        if self._dropped_paths(event.mimeData()):
+        if event.mimeData().hasFormat(TRANSITION_MIME):
+            event.acceptProposedAction()
+        elif self._dropped_paths(event.mimeData()):
             event.acceptProposedAction()
 
     def dropEvent(self, event) -> None:
+        if event.mimeData().hasFormat(TRANSITION_MIME):
+            soltada = decode_drag(bytes(event.mimeData().data(TRANSITION_MIME)))
+            indice = self._track_index_at(event.position().y())
+            if soltada is not None and indice is not None:
+                self.transition_dropped.emit(soltada[0], soltada[1], soltada[2],
+                                             self.time_for(event.position().x()), indice)
+                event.acceptProposedAction()
+            else:
+                event.ignore()
+            return
         rutas = self._dropped_paths(event.mimeData())
         if not rutas:
             event.ignore()

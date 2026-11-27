@@ -126,12 +126,17 @@ def transition_envelope(clip, tiempos: np.ndarray) -> np.ndarray:
     con la que dos audios cruzados suman la misma energía en todo el tramo.
     """
     nivel = np.ones_like(tiempos, dtype=np.float64)
-    for desde, hasta, sube in getattr(clip, "_xfade", None) or ():
+    for tramo in getattr(clip, "_xfade", None) or ():
+        desde, hasta, sube = tramo[:3]
+        lineal = len(tramo) > 3 and tramo[3]       # ganancia constante: rampa recta
         largo = hasta - desde
         if largo <= 1e-9:
             continue
         avance = np.clip((tiempos - desde) / largo, 0.0, 1.0)
-        curva = np.sin(avance * np.pi / 2) if sube else np.cos(avance * np.pi / 2)
+        if lineal:
+            curva = avance if sube else 1.0 - avance
+        else:
+            curva = np.sin(avance * np.pi / 2) if sube else np.cos(avance * np.pi / 2)
         nivel *= curva
     return nivel
 
