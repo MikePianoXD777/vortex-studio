@@ -82,7 +82,8 @@ class AudioMixer:
     def __init__(self, clips: list, rate: int = RATE,
                  layout: str = LAYOUT, fmt: str = FORMAT,
                  voices=None, ducked=None, depth: float = 12.0,
-                 limit: bool = True) -> None:
+                 limit: bool = True, strips: dict | None = None,
+                 master_db: float = 0.0, tap=None) -> None:
         self.lanes = lanes(clips)
         self.rate = rate
         self.layout = layout
@@ -92,6 +93,12 @@ class AudioMixer:
         self.depth = depth
         self._duck = _Ducker(rate, depth)
         self.limit = limit
+        # Fader y paneo de cada pista (por clip, ver `model/strips.py`), el
+        # fader Master y el medidor por pista. Los tres se pueden mover con
+        # la mezcla andando: `strips` se consulta cuadro por cuadro.
+        self.strips = strips if strips is not None else {}
+        self.master_db = master_db
+        self.tap = tap
         self._limiter = PeakLimiter(rate)
         # (muestra donde empieza el bloque, muestras, ganancia más baja), solo
         # de los bloques donde el limitador actuó. Contadas desde `start`.
@@ -119,7 +126,8 @@ class AudioMixer:
     # --- piezas -----------------------------------------------------------
 
     def _renderer(self, carril: list) -> AudioRenderer:
-        return AudioRenderer(carril, self.rate, self.layout, WORK_FORMAT)
+        return AudioRenderer(carril, self.rate, self.layout, WORK_FORMAT,
+                             strips=self.strips, tap=self.tap)
 
     def _finish(self, frames) -> Iterator:
         """Limita en flotante y, al final, convierte al formato pedido."""
@@ -127,13 +135,20 @@ class AudioMixer:
                      AudioResampler(format=self.format, layout=self.layout, rate=self.rate))
         cursor = 0
         for frame in frames:
-            if self.limit:
+            maestro = 10 ** (max(-120.0, min(6.0, self.master_db)) / 20.0)
+            if self.limit or abs(maestro - 1.0) > 1e-6:
                 datos = frame.to_ndarray()
-                limitado = self._limiter.process(datos)
-                if self._limiter.reduction < 0.999:
-                    self.reductions.append((cursor, frame.samples, self._limiter.reduction))
-                if limitado is not datos:
-                    frame = av.AudioFrame.from_ndarray(np.ascontiguousarray(limitado),
+                original = datos
+                if abs(maestro - 1.0) > 1e-6:
+                    # El Master va antes del limitador: subirlo no puede
+                    # recortar, y bajarlo baja también lo que el limitador vea.
+                    datos = (datos * maestro).astype(datos.dtype, copy=False)
+                if self.limit:
+                    datos = self._limiter.process(datos)
+                    if self._limiter.reduction < 0.999:
+                        self.reductions.append((cursor, frame.samples, self._limiter.reduction))
+                if datos is not original:
+                    frame = av.AudioFrame.from_ndarray(np.ascontiguousarray(datos),
                                                        format=WORK_FORMAT, layout=self.layout)
                     frame.sample_rate = self.rate
             cursor += frame.samples

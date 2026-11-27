@@ -24,8 +24,8 @@ from __future__ import annotations
 import copy
 
 _MISSING = object()
-SEQUENCE_FIELDS = ("name", "fps", "width", "height", "duck_depth")
-TRACK_FIELDS = ("kind", "enabled", "locked", "muted", "solo", "role")
+SEQUENCE_FIELDS = ("name", "fps", "width", "height", "duck_depth", "master_db")
+TRACK_FIELDS = ("kind", "enabled", "locked", "muted", "solo", "role", "volume_db", "pan")
 
 
 class Merger:

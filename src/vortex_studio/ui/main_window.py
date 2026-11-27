@@ -114,6 +114,8 @@ from vortex_studio.ui.renderer import (
 )
 from vortex_studio.ui.keyframe_editor import KeyframeEditor
 from vortex_studio.ui.scopes import ScopesDock
+from vortex_studio.ui.essential_panel import EssentialSoundDock
+from vortex_studio.ui.mixer_panel import MixerPanel
 from vortex_studio.model import subtitles
 from vortex_studio.model.project import Track
 from vortex_studio.model import animate
@@ -311,6 +313,9 @@ class MainWindow(QMainWindow):
         self.queue_panel = RenderQueuePanel(self.render_queue)
         self.keyframe_editor = KeyframeEditor()
         self.scopes = ScopesDock()
+        # Audio como en Premiere: mezclador de pistas y Audio esencial.
+        self.mixer_panel = MixerPanel()
+        self.essential_panel = EssentialSoundDock()
 
         # Proxies: interruptor global, recordado entre sesiones.
         self.proxies = ProxyManager(self)
@@ -432,6 +437,12 @@ class MainWindow(QMainWindow):
         self.keyframe_editor.hide()
         self.addDockWidget(Qt.RightDockWidgetArea, self.scopes)
         self.scopes.hide()
+        self.addDockWidget(Qt.BottomDockWidgetArea, self.mixer_panel)
+        self.mixer_panel.hide()
+        self.addDockWidget(Qt.RightDockWidgetArea, self.essential_panel)
+        self.essential_panel.hide()
+        self.mixer_panel.visibilityChanged.connect(
+            lambda visible: visible and self.mixer_panel.set_sequence(self.sequence))
         self.scopes.visibilityChanged.connect(
             lambda visible: visible and self.scopes.submit(self.scope_image()))
         self.queue_panel.hide()
@@ -531,6 +542,7 @@ class MainWindow(QMainWindow):
                      lambda: self.set_fade(salida=1.0))
         self._action(clip_menu, "&Quitar fundidos", None,
                      lambda: self.set_fade(entrada=0.0, salida=0.0))
+        self._action(clip_menu, "&Ganancia de audio…", None, lambda: self.audio_gain_dialog())
         clip_menu.addSeparator()
         for etiqueta, valor in (("Cámara lenta 0.25×", 0.25), ("Cámara lenta 0.5×", 0.5),
                                 ("Velocidad normal", 1.0),
@@ -709,6 +721,8 @@ class MainWindow(QMainWindow):
         ver.addAction(self.queue_panel.toggleViewAction())
         ver.addAction(self.keyframe_editor.toggleViewAction())
         ver.addAction(self.scopes.toggleViewAction())
+        ver.addAction(self.mixer_panel.toggleViewAction())
+        ver.addAction(self.essential_panel.toggleViewAction())
 
         self._classify_actions()
         self._update_history_actions()
@@ -837,6 +851,11 @@ class MainWindow(QMainWindow):
         self.effects_panel.committed.connect(self._effects_committed)
         self.audio_panel.changed.connect(lambda: self._schedule("Efectos de audio"))
         self.audio_panel.committed.connect(self._effects_committed)
+        self.mixer_panel.live.connect(self._mixer_live)
+        self.mixer_panel.committed.connect(self._commit)
+        self.mixer_panel.flag_toggled.connect(self.set_track_flag)
+        self.essential_panel.changed.connect(lambda: self._schedule("Audio esencial"))
+        self.essential_panel.committed.connect(self._essential_committed)
         self.audio_panel.normalize_requested.connect(lambda meta: self.normalize_loudness(meta))
         self.mask_panel.committed.connect(self._commit)
         self.text_panel.changed.connect(self._text_changed)
@@ -3199,6 +3218,7 @@ class MainWindow(QMainWindow):
             self.effects_panel.set_target(None if es_audio else item)
             self.audio_panel.set_target(item if es_audio else None,
                                         track if es_audio else None, self.sequence)
+            self.essential_panel.set_target(item if es_audio else None)
             self.panel.set_enabled(self.audio_panel, es_audio)
             self.panel.set_enabled(self.transform_panel, not es_audio)
             self.panel.set_enabled(self.effects_panel, not es_audio)
@@ -3620,6 +3640,7 @@ class MainWindow(QMainWindow):
         sonido = objetivo if es_audio and isinstance(objetivo, Clip) else None
         self.audio_panel.set_target(sonido, pista if sonido is not None else None, self.sequence)
         self.panel.set_enabled(self.audio_panel, sonido is not None)
+        self.essential_panel.set_target(sonido)
 
         destino = seleccion if seleccion is not None else clip
         self.keyframe_editor.set_target(
@@ -3669,6 +3690,65 @@ class MainWindow(QMainWindow):
         else:
             self.statusBar().showMessage("No hay audio que normalizar.", 4000)
         return medidas
+
+    # --- audio como en Premiere -------------------------------------------
+
+    def _mixer_live(self) -> None:
+        """Se movió un fader, una perilla o el Master: se oye ya, sin cortar el play."""
+        self._dirty = True
+        self._update_title()
+        if self._audio_on:
+            self.audio.update_strips(self.sequence.audio_mix_options())
+
+    def _essential_committed(self, label: str) -> None:
+        """Una etiqueta o un interruptor de Audio esencial: con el play en marcha se rearma la mezcla."""
+        self._commit(label)
+        if self._playing and self._audio_on:
+            origen = self.timeline.playhead
+            self._pause()
+            self._seek(origen)
+            self._play()
+
+    def audio_gain_dialog(self) -> bool:
+        """«Ganancia de audio» (Premiere, G) sobre los clips de audio seleccionados.
+
+        Devuelve True si se aplicó. El coordinador le pone la tecla.
+        """
+        from vortex_studio.media import gain
+        from vortex_studio.ui.audio_gain import AudioGainDialog
+
+        clips = [c for c in self.timeline.selected_items(with_links=False)
+                 if isinstance(c, Clip) and getattr(self._track_of(c), "kind", "") == "audio"]
+        if not clips:
+            self.statusBar().showMessage("Selecciona uno o más clips de audio para cambiar su ganancia.", 5000)
+            return False
+        texto = ""
+        if len(clips) == 1:
+            try:
+                db = gain.peak_db(clips[0])
+                texto = "silencio" if db == float("-inf") else f"{db:.1f} dB"
+            except Exception:
+                texto = ""
+        dialogo = AudioGainDialog(self, len(clips), texto)
+        if not dialogo.exec():
+            return False
+        return self.apply_audio_gain(clips, dialogo.mode(), dialogo.value())
+
+    def apply_audio_gain(self, clips: list, modo: str, valor: float) -> bool:
+        """Aplica la ganancia y la deja en el historial. Es lo que usa el diálogo."""
+        from vortex_studio.media import gain
+
+        hechos = gain.apply(clips, modo, valor)
+        if not hechos:
+            self.statusBar().showMessage("No hay audio que normalizar: el clip está en silencio.", 5000)
+            return False
+        self._commit("Ganancia de audio")
+        self._sync_panels(self.timeline.playhead)
+        omitidos = len(clips) - len(hechos)
+        self.statusBar().showMessage(
+            f"Ganancia aplicada a {len(hechos)} clip{'s' if len(hechos) != 1 else ''}."
+            + (f" {omitidos} en silencio, sin cambios." if omitidos else ""), 6000)
+        return True
 
     def _effects_committed(self, label: str) -> None:
         self._request_stabilization()
@@ -3833,6 +3913,8 @@ class MainWindow(QMainWindow):
         # viejo; y alargar la secuencia no le daba recorrido a la barra. Se
         # arreglaba hasta la siguiente vuelta de la rueda.
         self.timeline.refresh()
+        if self.mixer_panel.isVisible():
+            self.mixer_panel.set_sequence(self.sequence)
 
     def _cover_scale(self, overlay) -> float:
         """Cuánto escalar una imagen para cubrir el cuadro de la secuencia.
@@ -3967,6 +4049,7 @@ class MainWindow(QMainWindow):
         self.audio.stop()
         self._audio_on = False
         self.meter.reset()
+        self.mixer_panel.reset_meters()
         self.transport.set_playing(False)
 
     def _interval(self) -> int:
@@ -4002,7 +4085,10 @@ class MainWindow(QMainWindow):
             return
 
         if self._audio_on:
-            self.meter.set_levels(*self.audio.levels())
+            izq, der, limitado = self.audio.levels()
+            self.meter.set_levels(izq, der, limitado)
+            if self.mixer_panel.isVisible():
+                self.mixer_panel.set_levels(self.audio.track_levels(), (izq, der))
 
         # Al cuadro exacto: los cuadros adelantados se encargan en múltiplos
         # del cuadro, y un instante suelto nunca daría con ellos en el búfer.

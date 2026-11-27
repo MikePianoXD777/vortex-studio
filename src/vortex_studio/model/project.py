@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from vortex_studio.model.blend import NORMAL, is_normal
+from vortex_studio.model.strips import Strip, db_to_gain
+from vortex_studio.model.audio_essential import DIALOGUE, EssentialSound
 from vortex_studio.model.audio_fx import DUCKED, NORMAL as ROLE_NORMAL, VOICE, AudioFx
 from vortex_studio.model.chroma import ChromaKey
 from vortex_studio.model.color import ColorAdjust
@@ -123,6 +125,8 @@ class Clip:
     anim: dict = field(default_factory=dict)
     chroma: ChromaKey = field(default_factory=ChromaKey)
     audio_fx: AudioFx = field(default_factory=AudioFx)
+    # «Audio esencial» (Diálogo, Música, Efectos, Ambiente). Ver `model/audio_essential.py`.
+    essential: EssentialSound = field(default_factory=EssentialSound)
     stabilize: int = 0       # fuerza de 0 (apagada) a 100. Ver `media/stabilize.py`
     interpolation: str = SAMPLE_NEAREST   # cuadros intermedios en cámara lenta
     # Identidad para fusionar dos copias del proyecto. Ver `model/merge.py`.
@@ -245,6 +249,10 @@ class Track:
     solo: bool = False
     # En audio: "Voz", o "Música" que se agacha cuando suena la voz.
     role: str = ROLE_NORMAL
+    # La tira del mezclador de pistas (en audio): fader en dB (−60 o menos = −∞,
+    # hasta +6) y paneo de −1 (izquierda) a +1 (derecha).
+    volume_db: float = 0.0
+    pan: float = 0.0
 
     @property
     def duration(self) -> float:
@@ -297,6 +305,7 @@ class Sequence:
     tracks: list[Track] = field(default_factory=list)
     markers: list[Marker] = field(default_factory=list)
     duck_depth: float = 12.0      # cuántos dB baja la música cuando habla la voz
+    master_db: float = 0.0        # el fader Master del mezclador
     # Identidad estable: una secuencia anidada se refiere a otra por su id,
     # no por su nombre (que se puede cambiar) ni por su lugar en la lista.
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
@@ -480,7 +489,30 @@ class Sequence:
         pistas = self.audible_tracks()
         voces = {c.uid for t in pistas if t.role == VOICE for c in t.clips}
         agachados = {c.uid for t in pistas if t.role == DUCKED for c in t.clips}
-        return {"voices": voces, "ducked": agachados, "depth": self.duck_depth}
+        # El «Audio esencial» de cada clip suma a lo de la pista: un clip
+        # etiquetado Diálogo manda, y uno de Música con atenuación se agacha.
+        hondos = []
+        for t in pistas:
+            for c in t.clips:
+                es = getattr(c, "essential", None)
+                if es is None:
+                    continue
+                if es.active_tag == DIALOGUE:
+                    voces.add(c.uid)
+                elif es.wants_duck:
+                    agachados.add(c.uid)
+                    hondos.append(abs(es.duck_depth))
+        profundidad = max(hondos) if hondos else self.duck_depth
+        # Una tira por clip, según la pista de donde viene: el mezclador no
+        # trabaja por pista sino por carril (ver `media/mixer.py`).
+        franjas = {}
+        for t in pistas:
+            llave = self.tracks.index(t)
+            franja = Strip(db_to_gain(t.volume_db), max(-1.0, min(1.0, t.pan)), llave)
+            for c in t.clips:
+                franjas[c.uid] = franja
+        return {"voices": voces, "ducked": agachados, "depth": profundidad,
+                "strips": franjas, "master_db": self.master_db}
 
     def track_of(self, item) -> Track | None:
         """La pista que tiene a ese elemento, comparando por identidad."""
