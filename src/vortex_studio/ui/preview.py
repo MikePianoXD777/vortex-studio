@@ -43,6 +43,7 @@ class PreviewWidget(QWidget):
         self._before_grab = None
         self._message = "Importa un video para empezar  ·  Ctrl+I"
         self._pick_mode = False
+        self._pen = None        # la herramienta Pluma de las máscaras (ver `mask_pen`)
 
         self.setMinimumSize(320, 180)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -143,6 +144,9 @@ class PreviewWidget(QWidget):
             draw_title(painter, target, title,
                        title.fade_at(t) if t is not None else 1.0, t)
 
+        if self._pen is not None and not self.isWindow():
+            self._pen.paint(painter, target)
+
         if not self.isWindow():
             # Las esquinas se tapan después de pintar todo: recortar antes
             # chocaría con los recortes que ya usa el compositor.
@@ -203,7 +207,43 @@ class PreviewWidget(QWidget):
                 r, g, b, n = r + c.red(), g + c.green(), b + c.blue(), n + 1
         return (r // n, g // n, b // n) if n else None
 
+    # --- herramienta Pluma (máscaras) ---------------------------------------
+
+    def set_pen(self, pen) -> None:
+        """Conecta el controlador de la pluma: pinta su trazado y le pasa el ratón."""
+        self._pen = pen
+        if pen is not None:
+            pen.changed.connect(self.update)
+            pen.selection_changed.connect(self.update)
+
+    def _pen_point(self, event):
+        marco = self._fit(self._aspect)
+        if marco.width() <= 0 or marco.height() <= 0:
+            return None
+        pos = event.position()
+        return ((pos.x() - marco.left()) / marco.width(),
+                (pos.y() - marco.top()) / marco.height(),
+                (marco.width(), marco.height()))
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._pen is not None and event.buttons() & Qt.LeftButton:
+            punto = self._pen_point(event)
+            if punto is not None and self._pen.move(punto[0], punto[1], event.modifiers()):
+                return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._pen is not None and event.button() == Qt.LeftButton and self._pen.release():
+            return
+        super().mouseReleaseEvent(event)
+
     def mousePressEvent(self, event) -> None:
+        if (self._pen is not None and event.button() == Qt.LeftButton
+                and not self._pick_mode and self._pen.editing):
+            punto = self._pen_point(event)
+            if punto is not None and self._pen.press(
+                    punto[0], punto[1], event.modifiers(), punto[2]):
+                return
         if self._pick_mode and event.button() == Qt.LeftButton and self._layers:
             marco = self._fit(self._aspect)
             if marco.contains(event.position()):

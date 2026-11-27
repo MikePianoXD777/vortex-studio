@@ -118,6 +118,7 @@ DEFAULTS: dict[str, tuple[str, str]] = {
     "herramienta.slide": ("Herramienta deslizar (slide)", "U"),
     "herramienta.mano": ("Herramienta mano", "H"),
     "herramienta.zoom": ("Herramienta zoom", "Z"),
+    "herramienta.pluma": ("Herramienta pluma (máscara libre en el monitor)", "P"),
 
     "clip.fundir": ("Fundir entrada y salida", ""),
     "clip.transicion": ("Aplicar la transición de video por defecto", "Ctrl+D"),

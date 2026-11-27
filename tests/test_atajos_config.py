@@ -170,7 +170,7 @@ def test_un_archivo_con_otra_forma_no_truena(config):
 
 def test_guardar_y_volver_a_leer(config):
     mapa = defaults()
-    mapa["reproducir.play"] = "P"
+    mapa["reproducir.play"] = "F9"
     save_shortcuts(mapa)
     leido, problemas = load_shortcuts()
     assert leido == mapa
@@ -219,13 +219,13 @@ def test_escribir_una_tecla_a_mano_truena(ventana):
 
 def test_cambiar_atajos_en_vivo(ventana):
     mapa = dict(ventana.shortcuts)
-    mapa["reproducir.play"] = "P"
+    mapa["reproducir.play"] = "F9"
     ventana.apply_shortcuts(mapa)
 
     play = ventana._actions["reproducir.play"]
-    assert tecla(play) == "P"
+    assert tecla(play) == "F9"
     assert play in ventana._plain_actions
-    assert ventana.shortcuts["reproducir.play"] == "P"
+    assert ventana.shortcuts["reproducir.play"] == "F9"
 
 
 def test_una_tecla_con_ctrl_deja_de_apagarse_al_escribir(ventana):

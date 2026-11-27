@@ -83,6 +83,7 @@ from vortex_studio.model.history import History
 from vortex_studio.model.serialize import EXTENSION, load_project, save_project
 from vortex_studio.ui.audio_player import AudioPlayer
 from vortex_studio.ui.premiere_edit import PremiereEditMixin
+from vortex_studio.ui.mask_pen_glue import MaskPenMixin
 from vortex_studio.ui.source_monitor import SourceMonitor
 from vortex_studio.ui.compositor import Layer, clear_mask_cache, compose
 from vortex_studio.ui.dialogs import MarkerDialog, PasteAttributesDialog
@@ -227,7 +228,7 @@ DEFAULT_TITLE_SECONDS = 3.0
 DEFAULT_IMAGE_SECONDS = 4.0
 
 
-class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
+class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.project = Project()
@@ -340,6 +341,7 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
         self._build_layout()
         self._build_menu()
         self._connect()
+        self._init_mask_pen()
         self._update_title()
         self._update_status()
         self._announce_shortcut_problems()
@@ -684,6 +686,9 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
             self._action(mascara, etiqueta, None,
                          lambda _=False, n=nombre: self.set_mask_shape(n))
         mascara.addSeparator()
+        self._pen_action = self._action(mascara, "&Pluma (máscara libre)", "herramienta.pluma",
+                                        lambda: self.set_pen_tool())
+        self._pen_action.setCheckable(True)
         self._action(mascara, "&Invertir la máscara", None, self.invert_mask)
         encuadre = capa.addMenu("&Encuadre")
         for modo in FIT_MODES:
@@ -3140,6 +3145,8 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
         self._render(self.timeline.playhead)
 
     def delete_selected(self) -> None:
+        if self._pen_key("delete"):
+            return          # Supr con un vértice de máscara elegido: borra el vértice, no el clip
         items = self.timeline.selected_items(with_links=False)
         if not items:
             return
@@ -3894,6 +3901,7 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
         destino = seleccion if seleccion is not None else clip
         self.keyframe_editor.set_target(
             destino, local_in(destino, t) if destino is not None else 0.0)
+        self._pen_after_sync(capa, t)
 
     def normalize_loudness(self, target: float = -14.0, clips=None) -> dict:
         """Lleva cada clip de audio a `target` LUFS ajustando su volumen.
@@ -4448,7 +4456,8 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
         # tecla de "suelta lo que estoy haciendo", y un editor que la usara
         # para otra cosa sorprendería.
         if event.key() == Qt.Key_Escape:
-            self.timeline.select(None)
+            if not self._pen_key("escape"):
+                self.timeline.select(None)
         else:
             super().keyPressEvent(event)
 

@@ -345,7 +345,7 @@ def item_from_dict(data: dict, base: Path | None = None) -> Any:
     if isinstance(transform, dict) and hasattr(item, "transform"):
         item.transform = Transform(**_fields(Transform, transform))
     if isinstance(mask, dict) and hasattr(item, "mask"):
-        item.mask = Mask(**_fields(Mask, mask))
+        item.mask = Mask.from_dict(mask)
     if markers and hasattr(item, "markers"):
         item.markers = _markers(markers)
     _sane(item)

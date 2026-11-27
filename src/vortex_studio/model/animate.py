@@ -278,13 +278,22 @@ def view(item, local: float):
     """
     # El tiempo no se pinta: lo usa `Clip.source_time` directo.
     rutas = [r for r in (getattr(item, "anim", None) or {}) if item.anim[r] and r != TIME]
-    if not rutas:
+    trazados = [p for p in getattr(getattr(item, "mask", None), "paths", ()) if p.keys]
+    if not rutas and not trazados:
         return item
     copia = copy.copy(item)
-    for cabeza in {r.split(".")[0] for r in rutas if "." in r}:
+    cabezas = {r.split(".")[0] for r in rutas if "." in r}
+    if trazados:
+        cabezas.add("mask")
+    for cabeza in cabezas:
         original = getattr(item, cabeza)
         setattr(copia, cabeza, original.copy() if hasattr(original, "copy")
                 else copy.deepcopy(original))
+    # El trazado animado de las máscaras de pluma: cada una con sus vértices de ahora.
+    for trazo in copia.mask.paths if trazados else ():
+        if trazo.keys:
+            trazo.points = [list(v) for v in trazo.points_at(local)]
+            trazo.keys = []
     for ruta in rutas:
         valor = kf.evaluate(item.anim[ruta], local, kf.EASE)
         dueno, campo = _owner(copia, ruta)
@@ -319,3 +328,5 @@ def shift_all(item, delta: float) -> None:
             item.transform.keys[prop] = kf.shift(puntos, delta)
     for ruta, puntos in list((getattr(item, "anim", None) or {}).items()):
         item.anim[ruta] = kf.shift(puntos, delta)
+    for trazo in getattr(getattr(item, "mask", None), "paths", ()):
+        trazo.shift_keys(delta)

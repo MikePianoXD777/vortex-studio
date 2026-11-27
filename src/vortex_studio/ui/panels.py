@@ -89,6 +89,7 @@ from vortex_studio.model.project import (
 from vortex_studio.model.transform import CORNERS, TILT
 from vortex_studio.ui import theme
 from vortex_studio.ui.lumetri_panel import LumetriControls
+from vortex_studio.ui.mask_controls import MaskPathControls
 from vortex_studio.ui.widgets import (
     Collapsible,
     CurveView,
@@ -1570,6 +1571,11 @@ class MaskPanel(Page):
         self._clear = QPushButton("Quitar máscara")
         self._clear.clicked.connect(self._reset)
 
+        # Máscaras libres con la pluma: su propio módulo, ver `ui/mask_controls.py`.
+        self.pluma = MaskPathControls()
+        self.pluma.changed.connect(self.changed)
+        self.pluma.committed.connect(self.committed)
+
         self._hint = QLabel(
             "Un corte recto: la posición dice por dónde pasa y el giro "
             "hacia dónde apunta.")
@@ -1584,6 +1590,7 @@ class MaskPanel(Page):
             *self._rows.values(),
             self._invert,
             self._clear,
+            section("Máscara libre (Pluma)"), self.pluma,
             None,
         ))
         self.set_target(None)
@@ -1603,6 +1610,7 @@ class MaskPanel(Page):
         activo = item is not None and hasattr(item, "mask")
         self._target.setText(
             f"Capa: {item.name}" if activo else "Nada seleccionado")
+        self.pluma.set_target(item if activo else None, getattr(self, "local", 0.0))
         for widget in (self._blend, self._shape, self._invert, self._clear):
             widget.setEnabled(activo)
 
@@ -1631,7 +1639,7 @@ class MaskPanel(Page):
         el programa está roto.
         """
         mask = getattr(self._item, "mask", None)
-        viva = mask is not None and not mask.is_off
+        viva = mask is not None and mask.has_shape
 
         for nombre, row in self._rows.items():
             aplica = viva
@@ -1640,7 +1648,7 @@ class MaskPanel(Page):
             row.setEnabled(aplica)
 
         self._invert.setEnabled(viva)
-        self._clear.setEnabled(viva)
+        self._clear.setEnabled(mask is not None and not mask.is_off)
         self._hint.setVisible(viva and mask.shape == "Lineal")
 
     # --- edición ----------------------------------------------------------
