@@ -116,6 +116,7 @@ from vortex_studio.ui.renderer import (
 )
 from vortex_studio.ui.keyframe_editor import KeyframeEditor
 from vortex_studio.ui.scopes import ScopesDock
+from vortex_studio.ui.text_panel import TextDock
 from vortex_studio.model import subtitles
 from vortex_studio.model.project import Track
 from vortex_studio.model import animate
@@ -322,6 +323,7 @@ class MainWindow(PremiereEditMixin, QMainWindow):
         self.queue_panel = RenderQueuePanel(self.render_queue)
         self.keyframe_editor = KeyframeEditor()
         self.scopes = ScopesDock()
+        self.text_panel_dock = TextDock(self)      # Transcripción y Subtítulos
 
         # Proxies: interruptor global, recordado entre sesiones.
         self.proxies = ProxyManager(self)
@@ -447,7 +449,7 @@ class MainWindow(PremiereEditMixin, QMainWindow):
         splitter.setChildrenCollapsible(False)
         self.setCentralWidget(splitter)
 
-        for dock in (self.queue_panel, self.keyframe_editor, self.scopes):
+        for dock in (self.queue_panel, self.keyframe_editor, self.scopes, self.text_panel_dock):
             style_dock(dock, show_title=True)
 
         self.addDockWidget(Qt.RightDockWidgetArea, self.panel)
@@ -457,6 +459,8 @@ class MainWindow(PremiereEditMixin, QMainWindow):
         self.keyframe_editor.hide()
         self.addDockWidget(Qt.RightDockWidgetArea, self.scopes)
         self.scopes.hide()
+        self.addDockWidget(Qt.RightDockWidgetArea, self.text_panel_dock)
+        self.text_panel_dock.hide()
         self.scopes.visibilityChanged.connect(
             lambda visible: visible and self.scopes.submit(self.scope_image()))
         self.queue_panel.hide()
@@ -625,6 +629,8 @@ class MainWindow(PremiereEditMixin, QMainWindow):
                      lambda: self.track_with_mask("texto"))
         analisis.addSeparator()
         self._action(analisis, "&Quitar silencios del clip", None, lambda: self.remove_silences())
+        self._action(analisis, "&Voz a texto (panel Texto)…", None,
+                     lambda: (self.text_panel_dock.show(), self.text_panel_dock.transcribe()))
         analisis.addSeparator()
         self._action(analisis, "Dividir en cada &escena", None,
                      lambda: self.detect_scenes(split=True))
@@ -804,6 +810,7 @@ class MainWindow(PremiereEditMixin, QMainWindow):
         ver.addAction(self.queue_panel.toggleViewAction())
         ver.addAction(self.keyframe_editor.toggleViewAction())
         ver.addAction(self.scopes.toggleViewAction())
+        ver.addAction(self.text_panel_dock.toggleViewAction())
 
         self._classify_actions()
         self._update_history_actions()
@@ -4305,6 +4312,7 @@ class MainWindow(PremiereEditMixin, QMainWindow):
         self.cache_worker.shutdown()
         self.proxies.shutdown()
         self.stabilizer.shutdown()
+        self.text_panel_dock.worker.shutdown()
 
         self._clock.stop()
         self._autosave_timer.stop()
