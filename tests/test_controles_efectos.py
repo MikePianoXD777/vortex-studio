@@ -336,7 +336,7 @@ def test_con_keyframes_arrastrar_la_linea_sube_todos_por_igual(a):
     animate.add_key(clip, "gain", 0.5, 0.5)
     animate.add_key(clip, "gain", 2.0, 1.0)
     desde = punto_de_banda(w, clip, levels.VOLUME, 1.2)
-    arrastrar(tl, desde, QPoint(desde.x(), desde.y() - 2))
+    arrastrar(tl, desde, QPoint(desde.x(), desde.y() - 3))
     v0, v1 = (kf.value_of(k) for k in animate.keys_for(clip, "gain"))
     assert v0 > 0.5 and v1 > 1.0
     assert (v1 / v0) == pytest.approx(2.0, rel=0.02), "los dB suben igual en los dos"
@@ -438,3 +438,176 @@ def test_preview_y_exportacion_coinciden_con_la_opacidad_animada(v):
     claro = brillo(w.preview.current_image())
     w._seek(2.9)
     assert brillo(w.preview.current_image()) < claro * 0.6
+
+
+# --- correcciones de la revisión -----------------------------------------------------------
+
+def test_en_una_pista_bloqueada_el_panel_es_de_solo_lectura(v):
+    w, clip = v
+    w.sequence.track_of(clip).locked = True
+    w._sync_effect_controls()
+    dock = w.effect_controls
+    assert dock.locked and dock._lock_note.isVisibleTo(dock)
+    assert not dock._rows["transform.x"].isEnabled()
+    dock.edit("transform.x", 50.0)
+    assert clip.transform.x == 0.0
+    assert not dock.set_stopwatch("transform.scale", True)
+    dock.toggle_key_here("transform.y")
+    dock.reset_group("movimiento")
+    dock._blend_changed("Multiplicar")
+    assert not clip.transform.keys and clip.blend == "Normal"
+    from vortex_studio.ui.effect_controls import MOVIMIENTO, write_raw
+    write_raw(clip, MOVIMIENTO[0], 0.9, 1.0, locked=True)
+    assert clip.transform.x == 0.0
+    mini = dock.mini
+    animate.add_key(clip, "transform.x", 1.0, 0.1)      # (a mano: el modelo no se protege solo)
+    w._sync_effect_controls()
+    assert mini.drag_key_to("transform.x", 1.0, 2.0) == 1.0
+    w.sequence.track_of(clip).locked = False
+    w._sync_effect_controls()
+    assert not dock.locked and dock._rows["transform.x"].isEnabled()
+
+
+def _pixel(widget, x, y):
+    img = widget.grab().toImage()
+    return img.pixelColor(int(x), int(y)).getRgb()[:3]
+
+
+def test_un_grupo_plegado_resume_los_rombos_de_sus_propiedades(v):
+    w, clip = v
+    animate.add_key(clip, "transform.x", 0.5, 0.0)
+    animate.add_key(clip, "transform.x", 2.5, 0.3)
+    dock = w.effect_controls
+    w._seek(1.0)
+    dock.set_collapsed("movimiento", True)
+    mini = dock.mini
+    mini.resize(700, mini.height())
+    assert all(tipo != "prop" or p.group != "movimiento" for tipo, p, _ in mini.rows)
+    tipo, props, h = mini.rows[0]
+    assert tipo == "grupo" and "transform.x" in [p.path for p in props]
+    fondo = _pixel(mini, mini.x_for(1.5), RULER_H_ + h / 2)
+    rombo = _pixel(mini, mini.x_for(0.5), RULER_H_ + h / 2)
+    assert rombo != fondo, "el grupo plegado no muestra el resumen"
+
+
+RULER_H_ = 22
+
+
+def test_los_keyframes_fuera_del_clip_se_dibujan_huecos_en_el_borde(v):
+    w, clip = v
+    animate.add_key(clip, "transform.opacity", 0.0, 1.0)
+    animate.add_key(clip, "transform.opacity", 1.5, 0.5)
+    animate.add_key(clip, "transform.opacity", 5.0, 0.0)
+    antes = animate.value_at(clip, "transform.opacity", 2.9)
+    from vortex_studio.model import trims
+    seq = w.sequence
+    trims.ripple_trim(seq, clip, "fin", 3.0)
+    assert clip.duration == pytest.approx(3.0)
+    # la curva sigue igual y el keyframe de 5 s sigue ahí
+    assert animate.value_at(clip, "transform.opacity", 2.9) == pytest.approx(antes)
+    assert [kf.time_of(k) for k in animate.keys_for(clip, "transform.opacity")][-1] == 5.0
+    w._seek(1.0)
+    mini = w.effect_controls.mini
+    mini.resize(700, mini.height())
+    p_dentro = mini.key_pos("transform.opacity", 1.5)
+    p_fuera = mini.key_pos("transform.opacity", 5.0)
+    assert p_fuera.x() == pytest.approx(mini.x_for(3.0)), "debe quedar en el borde"
+    assert mini._outside(5.0) and not mini._outside(1.5)
+    centro_in = _pixel(mini, p_dentro.x(), p_dentro.y())
+    lado_in = _pixel(mini, p_dentro.x() + 12, p_dentro.y())
+    centro_out = _pixel(mini, p_fuera.x(), p_fuera.y())
+    lado_out = _pixel(mini, p_fuera.x() - 12, p_fuera.y())
+    assert centro_in != lado_in, "el rombo de dentro va relleno"
+    assert centro_out == lado_out, "el de fuera va hueco"
+
+
+def test_recortar_la_cola_y_alargarla_devuelve_los_keyframes(v):
+    from vortex_studio.model import trims
+    w, clip = v
+    animate.add_key(clip, "transform.x", 0.5, 0.0)
+    animate.add_key(clip, "transform.x", 4.5, 0.4)
+    trims.ripple_trim(w.sequence, clip, "fin", 2.0)
+    assert len(animate.keys_for(clip, "transform.x")) == 2
+    clip.duration = 6.0
+    assert animate.value_at(clip, "transform.x", 4.5) == pytest.approx(0.4)
+
+
+def test_el_panel_no_recalcula_ni_repinta_de_mas(v, monkeypatch):
+    w, clip = v
+    dock = w.effect_controls
+    w._seek(1.0)
+    llamadas = []
+    original = animate.params_for
+    monkeypatch.setattr(animate, "params_for", lambda item: llamadas.append(1) or original(item))
+    for t in (1.1, 1.2, 1.3):
+        w._seek(t)
+    assert len(llamadas) == 0, "params_for debe quedar en caché mientras sea el mismo clip"
+    # la mini línea no se repinta si nada cambió
+    pintadas = []
+    monkeypatch.setattr(dock.mini, "update", lambda *a: pintadas.append(1))
+    dock.refresh()
+    dock.refresh()
+    assert pintadas == []
+    w._seek(1.4)
+    assert pintadas, "cambió el tiempo: sí se repinta"
+    # y el spin que tiene el foco no se pisa
+    fila = dock._rows["transform.x"]
+    fila.spin.lineEdit().setText("12")
+    monkeypatch.setattr(fila.spin, "hasFocus", lambda: True)
+    clip.transform.x = 0.5
+    dock.refresh()
+    assert fila.spin.lineEdit().text().startswith("12")
+
+
+def test_la_curva_de_la_banda_coincide_con_la_evaluacion_punto_a_punto(a):
+    import numpy as np
+    w, clip = a
+    animate.add_key(clip, "gain", 0.5, 0.25)
+    animate.add_key(clip, "gain", 2.0, 2.0)
+    animate.add_key(clip, "gain", 3.0, 1.0)
+    pts = animate.keys_for(clip, "gain")
+    xs = np.linspace(-0.5, 3.5, 41)
+    por_lote = kf.evaluate_many(pts, xs, animate._default_interp(clip, "gain"))
+    for x, valor in zip(xs, por_lote):
+        assert valor == pytest.approx(animate.value_at(clip, "gain", float(x)), abs=1e-9)
+    area = w.timeline._band_area(w.timeline._band_clip_rect(
+        w.sequence.tracks.index(w.sequence.track_of(clip)), clip))
+    fr = levels.values_to_fraction(levels.VOLUME, por_lote)
+    for valor, f in zip(por_lote, fr):
+        assert area.top() + f * area.height() == pytest.approx(
+            bands.value_to_y(levels.VOLUME, float(valor), area), abs=1e-6)
+    w.timeline.grab()               # y pinta sin errores
+
+
+def test_la_banda_solo_se_agarra_a_3_px_y_el_clip_se_arrastra_de_lado(a):
+    w, clip = a
+    tl = w.timeline
+    linea = punto_de_banda(w, clip, levels.VOLUME, 1.0)
+    # a 6 px de la línea: es el clip, no la banda
+    lejos = QPoint(linea.x(), linea.y() + 6)
+    arrastrar(tl, lejos, QPoint(lejos.x(), lejos.y() + 6))
+    assert clip.gain == 1.0
+    # sobre la línea pero con el primer movimiento hacia un lado: arrastra el clip
+    inicio = clip.start
+    QTest.mousePress(tl, Qt.LeftButton, Qt.NoModifier, linea)
+    QTest.mouseMove(tl, QPoint(linea.x() + 12, linea.y() + 1))
+    QTest.mouseMove(tl, QPoint(linea.x() + 40, linea.y() + 12))
+    QTest.mouseRelease(tl, Qt.LeftButton, Qt.NoModifier, QPoint(linea.x() + 40, linea.y() + 12))
+    c = w.sequence.audio_tracks()[0].clips[0]
+    assert c.gain == 1.0, "un movimiento horizontal primero no debe tocar el volumen"
+    assert c.start > inicio, "debía arrastrar el clip"
+
+
+def test_el_cursor_de_la_banda_se_ve_antes_del_clic(a):
+    w, clip = a
+    tl = w.timeline
+    linea = punto_de_banda(w, clip, levels.VOLUME, 1.0)
+    tl._update_cursor(linea)
+    assert tl.cursor().shape() == Qt.SizeVerCursor
+    tl._update_cursor(QPoint(linea.x(), linea.y() + 8))
+    assert tl.cursor().shape() != Qt.SizeVerCursor
+
+
+def test_el_tope_del_volumen_es_el_del_modelo():
+    assert levels.GAIN_MAX == animate.PARAMS["gain"].maximum
+    assert levels.db_to_gain(levels.DB_MAX) == pytest.approx(animate.PARAMS["gain"].maximum)

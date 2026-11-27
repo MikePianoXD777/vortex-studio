@@ -15,16 +15,19 @@ llamadas, en `_draw_clip`, el clic, el movimiento, el soltar y el cursor.
 
 from __future__ import annotations
 
+import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QToolTip
 
+from vortex_studio.model import animate
 from vortex_studio.model import keyframes as kf
 from vortex_studio.model import levels
 
 _TOOL_SELECT = "seleccion"       # el mismo valor que TOOL_SELECT de `ui/timeline.py`
-LINE_GRAB = 5.0                  # a cuántos pixeles de la línea se agarra
-POINT_GRAB = 7.0
+LINE_GRAB = 3.0                  # a cuántos pixeles de la línea se agarra
+POINT_GRAB = 5.0
+DECIDE_PX = 3.0                  # cuánto hay que mover para saber si es banda o clip
 POINT_RADIUS = 3.0
 
 LINE = QColor(255, 255, 255)
@@ -113,14 +116,14 @@ class BandsMixin:
         painter.setRenderHint(QPainter.Antialiasing, True)
         trazo = QPainterPath()
         if animada:
-            x = izq
-            while True:
-                local = (x - rect.left()) / self.pixels_per_second
-                punto = QPointF(x, value_to_y(kind, levels.value_at(clip, kind, local), area))
-                trazo.moveTo(punto) if x == izq else trazo.lineTo(punto)
-                if x >= der:
-                    break
-                x = min(der, x + 3.0)
+            # Todo el ancho de una vez, en NumPy: una evaluación por cada 3 px
+            # en Python se notaba al repintar con varios clips animados.
+            xs = np.unique(np.append(np.arange(izq, der, 3.0), der))
+            valores = kf.evaluate_many(
+                levels.keys(clip, kind), (xs - rect.left()) / self.pixels_per_second,
+                animate._default_interp(clip, levels.path_of(kind)))
+            ys = area.top() + levels.values_to_fraction(kind, valores) * area.height()
+            trazo.addPolygon(QPolygonF([QPointF(float(x), float(y)) for x, y in zip(xs, ys)]))
         else:
             y = value_to_y(kind, levels.value_at(clip, kind, 0.0), area)
             trazo.moveTo(izq, y)
@@ -174,6 +177,10 @@ class BandsMixin:
         """Intenta agarrar la banda. Si no la agarra, el clic sigue su camino normal."""
         if zone != "cuerpo" or not self._band_active(index, clip):
             return False
+        # Solo se agarra lo que el cursor ya mostraba como banda (flechas de
+        # arriba y abajo): así se ve antes del clic y no se le roba el clip a nadie.
+        if not self._band_cursor(pos):
+            return False
         golpe, t = self._band_hit(index, clip, pos)
         if not golpe:
             return False
@@ -205,30 +212,44 @@ class BandsMixin:
             self.live_edit.emit()
             self.update()
             return True
+        # Cambiar el nivel de toda la línea solo arranca con un movimiento
+        # vertical claro: si el primer movimiento es hacia los lados, el clic
+        # era para arrastrar el clip, y esa pulsación sigue su camino normal.
         if levels.is_animated(clip, kind):
             self._band_drag = {**base, "mode": "todo", "y0": pos.y(),
                                "originales": [list(k) for k in levels.keys(clip, kind)],
                                "label": f"Nivel de {etiqueta}"}
         else:
             self._band_drag = {**base, "mode": "nivel", "label": f"Nivel de {etiqueta}"}
-        return True
+        self._band_drag["pending"] = (pos.x(), pos.y())
+        return False
 
     def _band_move(self, pos) -> bool:
         d = self._band_drag
         if d is None:
             return False
+        if d.get("pending") is not None:
+            x0, y0 = d["pending"]
+            dx, dy = abs(pos.x() - x0), abs(pos.y() - y0)
+            if max(dx, dy) < DECIDE_PX:
+                return True             # todavía no se sabe: ni banda ni clip
+            if dx > dy:
+                self._band_drag = None  # era arrastrar el clip
+                return False
+            d["pending"] = None
+            self._drag = None           # se cancela el arrastre del clip
         clip, kind, area = d["clip"], d["kind"], d["area"]
         valor = y_to_value(kind, pos.y(), area)
         d["moved"] = True
         if d["mode"] == "nivel":
             levels.set_level(clip, kind, valor)
         elif d["mode"] == "todo":
+            inicial = y_to_value(kind, d["y0"], area)
             if kind == levels.VOLUME:
                 delta = (levels.gain_to_db(valor) if valor > 0 else levels.DB_MIN) \
-                    - (levels.gain_to_db(y_to_value(kind, d["y0"], area))
-                       if y_to_value(kind, d["y0"], area) > 0 else levels.DB_MIN)
+                    - (levels.gain_to_db(inicial) if inicial > 0 else levels.DB_MIN)
             else:
-                delta = valor - y_to_value(kind, d["y0"], area)
+                delta = valor - inicial
             levels.offset_all(clip, kind, d["originales"], delta)
         else:
             local = self.sequence.snap_to_frame(self.time_for(pos.x())) - clip.start
@@ -243,6 +264,8 @@ class BandsMixin:
         if d is None:
             return False
         self._band_drag = None
+        if d.get("pending") is not None:
+            return False                # fue un clic: lo resuelve el soltar normal
         if d["moved"]:
             self.edit_finished.emit(d["label"])
         self.update()

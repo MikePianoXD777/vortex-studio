@@ -3916,7 +3916,8 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
         pista_fx = self.sequence.track_of(destino) if es_clip else None
         self.effect_controls.set_target(
             destino if es_clip else None, local_in(destino, t) if es_clip else 0.0,
-            bool(pista_fx is not None and pista_fx.kind == "audio"), self.sequence.safe_fps)
+            bool(pista_fx is not None and pista_fx.kind == "audio"), self.sequence.safe_fps,
+            bool(pista_fx is not None and pista_fx.locked))
 
     def normalize_loudness(self, target: float = -14.0, clips=None) -> dict:
         """Lleva cada clip de audio a `target` LUFS ajustando su volumen.

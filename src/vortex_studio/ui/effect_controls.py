@@ -131,11 +131,16 @@ def _is_remapped(clip) -> bool:
     return bool((getattr(clip, "anim", None) or {}).get(animate.TIME))
 
 
-def effect_props(clip) -> list[tuple[str, str, list[Prop]]]:
-    """Los grupos de efectos con algo fuera de su valor neutro o animado."""
+def effect_props(clip, disponibles=None) -> list[tuple[str, str, list[Prop]]]:
+    """Los grupos de efectos con algo fuera de su valor neutro o animado.
+
+    `disponibles` es `animate.params_for(clip)`, que es lo caro y no cambia
+    mientras sea el mismo clip: el panel lo guarda y lo pasa aquí.
+    """
     animados = set(animate.animated_paths(clip))
     salida = []
-    disponibles = animate.params_for(clip)
+    if disponibles is None:
+        disponibles = animate.params_for(clip)
     for gid, titulo, grupo in EFFECT_GROUPS:
         filas = []
         for p in disponibles:
@@ -152,7 +157,7 @@ def effect_props(clip) -> list[tuple[str, str, list[Prop]]]:
     return salida
 
 
-def groups_for(clip, audio: bool) -> list[tuple[str, str, list[Prop]]]:
+def groups_for(clip, audio: bool, disponibles=None) -> list[tuple[str, str, list[Prop]]]:
     if audio:
         grupos = [("volumen", "Volumen", list(VOLUMEN))]
     else:
@@ -160,7 +165,7 @@ def groups_for(clip, audio: bool) -> list[tuple[str, str, list[Prop]]]:
                   ("opacidad", "Opacidad", list(OPACIDAD))]
         if _is_remapped(clip):
             grupos.append(("tiempo", "Remapeo de tiempo", list(TIEMPO)))
-        grupos += effect_props(clip)
+        grupos += effect_props(clip, disponibles)
     return grupos
 
 
@@ -172,8 +177,14 @@ def read_raw(clip, prop: Prop, local: float) -> float:
     return animate.value_at(clip, prop.path, local)
 
 
-def write_raw(clip, prop: Prop, raw: float, local: float, tolerance: float = 1e-3) -> None:
-    """Un valor nuevo: si la propiedad está animada, es un keyframe en el playhead."""
+def write_raw(clip, prop: Prop, raw: float, local: float, tolerance: float = 1e-3,
+              locked: bool = False) -> None:
+    """Un valor nuevo: si la propiedad está animada, es un keyframe en el playhead.
+
+    En una pista bloqueada no escribe nada, como el resto del editor.
+    """
+    if locked:
+        return
     if prop.path in ("anchor_x", "anchor_y"):
         setattr(clip.transform, prop.path, float(raw))
         return
@@ -359,6 +370,9 @@ class PropRow(QWidget):
 
     def set_here(self, hay: bool) -> None:
         """El rombo se llena y se ilumina cuando hay un keyframe justo en el playhead."""
+        if getattr(self, "_hay", None) is hay:
+            return                      # cambiar la hoja de estilo en cada cuadro cuesta
+        self._hay = hay
         self.here.setText("◆" if hay else "◇")
         self.here.setStyleSheet(
             f"QToolButton {{ color:{'#e8c15a' if hay else theme.TENUE}; border:none;"
@@ -414,10 +428,27 @@ class MiniTimeline(QWidget):
         self.rows: list[tuple[str, Prop | None, int]] = []     # («grupo»|«prop», prop, alto)
         self._drag: dict | None = None
         self._scrub = False
+        self.locked = False          # pista bloqueada: se ve y se mueve el playhead, nada más
+        self._shown = None
         self.setMouseTracking(True)
         self.setMinimumWidth(220)
 
     def set_data(self, clip, local: float, rows) -> None:
+        """Solo repinta si cambió el tiempo, el clip o algún keyframe."""
+        foto = None
+        if clip is not None:
+            foto = (id(clip), round(local, 5), round(clip.duration, 5), self.locked,
+                    tuple((tipo, getattr(prop, "path", None), h) if tipo == "prop"
+                          else (tipo, tuple(q.path for q in prop or ()), h)
+                          for tipo, prop, h in rows),
+                    tuple(repr(animate.keys_for(clip, q.path))
+                          for tipo, prop, _ in rows
+                          for q in ((prop,) if tipo == "prop" else prop or ())
+                          if animate.is_animated(clip, q.path)))
+            if foto == self._shown:
+                self.clip = clip
+                return
+        self._shown = foto
         self.clip, self.local, self.rows = clip, local, rows
         self.setFixedHeight(RULER_H + sum(h for *_, h in rows))
         self.update()
@@ -436,6 +467,9 @@ class MiniTimeline(QWidget):
         a, b = self._span()
         dur = self.clip.duration if self.clip else 1.0
         return max(0.0, min(dur, (x - a) / max(1.0, b - a) * dur))
+
+    def _outside(self, t: float) -> bool:
+        return self.clip is not None and (t < -1e-6 or t > self.clip.duration + 1e-6)
 
     def row_y(self, index: int) -> float:
         return RULER_H + sum(h for *_, h in self.rows[:index])
@@ -486,23 +520,20 @@ class MiniTimeline(QWidget):
             for k in animate.keys_for(self.clip, prop.path):
                 activo = (self._drag is not None and self._drag["path"] == prop.path
                           and abs(self._drag["t"] - kf.time_of(k)) < 1e-3)
-                self._diamond(p, self.x_for(kf.time_of(k)), cy, activo)
-        # el resumen en la fila del grupo: un rombo apagado por cada instante
-        i = 0
-        while i < len(self.rows):
-            if self.rows[i][0] == "grupo":
-                j = i + 1
-                tiempos = set()
-                while j < len(self.rows) and self.rows[j][0] == "prop":
-                    tiempos.update(round(kf.time_of(k), 4) for k in
-                                   animate.keys_for(self.clip, self.rows[j][1].path))
-                    j += 1
-                for t in tiempos:
-                    self._diamond(p, self.x_for(t), self.row_y(i) + self.rows[i][2] / 2,
-                                  False, apagado=True)
-                i = j
-            else:
-                i += 1
+                self._diamond(p, self.x_for(kf.time_of(k)), cy, activo,
+                              fuera=self._outside(kf.time_of(k)))
+        # el resumen en la fila de cada grupo: un rombo apagado por cada instante
+        # con keyframe de alguna de sus propiedades, aunque el grupo esté plegado.
+        for i, (tipo, props, h) in enumerate(self.rows):
+            if tipo != "grupo":
+                continue
+            tiempos = set()
+            for prop in props or ():
+                tiempos.update(round(kf.time_of(k), 4)
+                               for k in animate.keys_for(self.clip, prop.path))
+            for t in tiempos:
+                self._diamond(p, self.x_for(t), self.row_y(i) + h / 2, False, apagado=True,
+                              fuera=self._outside(t))
         # playhead propio
         x = self.x_for(self.local)
         p.setPen(QPen(QColor(theme.PLAYHEAD), 1.2))
@@ -515,7 +546,8 @@ class MiniTimeline(QWidget):
         p.fillPath(cabeza, QColor(theme.PLAYHEAD))
 
     @staticmethod
-    def _diamond(p: QPainter, x: float, y: float, activo: bool, apagado: bool = False) -> None:
+    def _diamond(p: QPainter, x: float, y: float, activo: bool, apagado: bool = False,
+                 fuera: bool = False) -> None:
         r = 5.0 if not apagado else 3.5
         rombo = QPainterPath()
         rombo.moveTo(x, y - r)
@@ -526,8 +558,14 @@ class MiniTimeline(QWidget):
         color = QColor("#ffffff") if activo else QColor("#e8c15a")
         if apagado:
             color.setAlpha(110)
-        p.setPen(QPen(QColor(20, 20, 24), 1))
-        p.setBrush(color)
+        if fuera:
+            # Un keyframe que cae fuera del clip (se recortó): hueco y en el borde.
+            # Sigue influyendo en la curva, así que se ve pero no como los demás.
+            p.setPen(QPen(color, 1.4))
+            p.setBrush(Qt.NoBrush)
+        else:
+            p.setPen(QPen(QColor(20, 20, 24), 1))
+            p.setBrush(color)
         p.drawPath(rombo)
 
     # --- ratón -------------------------------------------------------------------
@@ -548,7 +586,7 @@ class MiniTimeline(QWidget):
         if self.clip is None or event.button() != Qt.LeftButton:
             return
         pos = event.position()
-        golpe = self._hit(pos) if pos.y() >= RULER_H else None
+        golpe = self._hit(pos) if pos.y() >= RULER_H and not self.locked else None
         if golpe is not None:
             path, t = golpe
             puntos = animate.keys_for(self.clip, path)
@@ -580,6 +618,8 @@ class MiniTimeline(QWidget):
 
     def drag_key_to(self, path: str, t_old: float, t_new: float) -> float:
         """Mueve un rombo sin pasar de sus vecinos. Lo usa el ratón y las pruebas."""
+        if self.locked:
+            return t_old
         puntos = animate.keys_for(self.clip, path)
         tiempos = [kf.time_of(k) for k in puntos]
         i = next((n for n, t in enumerate(tiempos) if abs(t - t_old) < 1e-3), None)
@@ -614,6 +654,8 @@ class EffectControlsDock(QDockWidget):
         self.fps = 30.0
         self._loading = False
         self._stale = False
+        self.locked = False                  # clip en una pista bloqueada: solo lectura
+        self._params_cache: tuple | None = None    # (clip, params_for): lo caro, por clip
         self._signature = None
         self._collapsed: dict[str, bool] = {
             "color": True, "mascara": True, "croma": True, "perspectiva": True}
@@ -622,6 +664,10 @@ class EffectControlsDock(QDockWidget):
         self._groups: list[tuple[str, str, list[Prop]]] = []
         self._scrub_base: dict[str, float] = {}
 
+        self._lock_note = QLabel("🔒 Pista bloqueada")
+        self._lock_note.setStyleSheet(f"color:{theme.MUY_TENUE}; font-size:11px;")
+        self._lock_note.setAlignment(Qt.AlignRight)
+        self._lock_note.hide()
         self._hint = QLabel("Elige un clip en la línea de tiempo.")
         self._hint.setAlignment(Qt.AlignCenter)
         self._hint.setStyleSheet(f"color:{theme.MUY_TENUE};")
@@ -654,14 +700,16 @@ class EffectControlsDock(QDockWidget):
         lay = QVBoxLayout(raiz)
         lay.setContentsMargins(6, 6, 6, 6)
         lay.addWidget(self._hint)
+        lay.addWidget(self._lock_note)
         lay.addWidget(self._scroll, 1)
         self.setWidget(raiz)
         self._scroll.hide()
 
     # --- el clip -----------------------------------------------------------------
 
-    def set_target(self, clip, local: float, audio: bool = False, fps: float = 30.0) -> None:
-        self._args = (clip, local, audio, fps)
+    def set_target(self, clip, local: float, audio: bool = False, fps: float = 30.0,
+                   locked: bool = False) -> None:
+        self._args = (clip, local, audio, fps, locked)
         if not self.isVisible():
             self._stale = True          # se arma al mostrarse: no se gasta en un panel cerrado
             return
@@ -673,22 +721,30 @@ class EffectControlsDock(QDockWidget):
             self._stale = False
             self._apply_target(*self._args)
 
-    def _apply_target(self, clip, local, audio, fps) -> None:
+    def _apply_target(self, clip, local, audio, fps, locked=False) -> None:
         self.clip, self.local, self.audio, self.fps = clip, local, audio, max(1.0, fps)
+        self.locked = bool(locked)
         if clip is None or not hasattr(clip, "transform"):
             self.clip = None
             self._signature = None
+            self._params_cache = None
+            self._lock_note.hide()
             self._clear()
             self._scroll.hide()
             self._hint.show()
             return
-        grupos = groups_for(clip, audio)
+        # `params_for` recorre ~70 parámetros: se guarda por clip (y se guarda el
+        # propio clip, no su id, para que un id reusado no engañe).
+        if self._params_cache is None or self._params_cache[0] is not clip:
+            self._params_cache = (clip, animate.params_for(clip))
+        grupos = groups_for(clip, audio, self._params_cache[1])
         firma = (id(clip), audio, tuple((g, tuple(p.path for p in ps)) for g, _, ps in grupos))
         if firma != self._signature:
             self._signature = firma
             self._groups = grupos
             self._build()
         self._hint.hide()
+        self._lock_note.setVisible(self.locked)
         self._scroll.show()
         self.refresh()
 
@@ -738,19 +794,26 @@ class EffectControlsDock(QDockWidget):
     # --- refrescar -----------------------------------------------------------------
 
     def refresh(self) -> None:
-        """Pone en la interfaz lo que dice el clip, sin disparar cambios."""
+        """Pone en la interfaz lo que dice el clip, sin disparar cambios.
+
+        Solo toca lo que cambió: escribir un spin que ya tiene ese valor, o el
+        que el usuario está tecleando, estorbaba y costaba cada cuadro.
+        """
         clip = self.clip
         if clip is None:
             return
         self._loading = True
         try:
+            self.mini.locked = self.locked
             filas = []
             for gid, _, props in self._groups:
-                filas.append(("grupo", None, HEAD_H))
+                filas.append(("grupo", props, HEAD_H))     # plegado o no, resume sus rombos
+                self._headers[gid].reset.setEnabled(not self.locked)
                 if self.is_collapsed(gid):
                     continue
                 for prop in props:
                     fila = self._rows[prop.path]
+                    fila.setEnabled(not self.locked)
                     self._refresh_row(fila, prop)
                     filas.append(("prop", prop, ROW_H))
             self.mini.set_data(clip, self.local, filas)
@@ -761,19 +824,26 @@ class EffectControlsDock(QDockWidget):
         clip = self.clip
         animada = prop.animatable and prop.kind != "blend" and (
             animate.is_animated(clip, prop.path) or prop.kind == "tiempo")
-        fila.stopwatch.setChecked(bool(animada))
+        if fila.stopwatch.isChecked() != bool(animada):
+            fila.stopwatch.setChecked(bool(animada))
         hay = animada and key_here(clip, prop, self.local, self.tolerance) is not None
         fila.set_here(bool(hay))
         if prop.kind == "blend":
-            fila.combo.blockSignals(True)
-            fila.combo.setCurrentText(clip.blend if clip.blend in BLENDS else NORMAL)
-            fila.combo.blockSignals(False)
+            actual = clip.blend if clip.blend in BLENDS else NORMAL
+            if fila.combo.currentText() != actual:
+                fila.combo.blockSignals(True)
+                fila.combo.setCurrentText(actual)
+                fila.combo.blockSignals(False)
         elif prop.kind == "tiempo":
             fila.readout.setText(f"{animate.value_at(clip, prop.path, self.local):.2f} s")
         else:
-            fila.spin.blockSignals(True)
-            fila.spin.setValue(prop.to_ui(read_raw(clip, prop, self.local)))
-            fila.spin.blockSignals(False)
+            if fila.spin.hasFocus() or fila.spin.lineEdit().hasFocus():
+                return                  # el usuario está escribiendo ahí
+            nuevo = round(prop.to_ui(read_raw(clip, prop, self.local)), prop.decimals)
+            if abs(fila.spin.value() - nuevo) > 0.5 * 10 ** -prop.decimals:
+                fila.spin.blockSignals(True)
+                fila.spin.setValue(nuevo)
+                fila.spin.blockSignals(False)
 
     def value_of(self, path: str) -> float:
         """El valor que muestra una propiedad, en las unidades de la pantalla."""
@@ -792,7 +862,10 @@ class EffectControlsDock(QDockWidget):
     def edit(self, path: str, ui_value: float, commit: bool = True) -> None:
         """Pone un valor (en unidades de pantalla). Animada, es un keyframe aquí."""
         prop = self._prop(path)
-        write_raw(self.clip, prop, prop.from_ui(ui_value), self.local)
+        if self.locked:
+            self.refresh()
+            return
+        write_raw(self.clip, prop, prop.from_ui(ui_value), self.local, locked=self.locked)
         self.refresh()
         if commit:
             self.committed.emit(prop.label)
@@ -806,18 +879,27 @@ class EffectControlsDock(QDockWidget):
     def _blend_changed(self, texto: str) -> None:
         if self._loading or self.clip is None:
             return
+        if self.locked:
+            self.refresh()
+            return
         self.clip.blend = texto
         self.committed.emit("Modo de fusión")
 
     def _scrub_started(self, prop: Prop) -> None:
+        if self.locked:
+            return
         self._scrub_base[prop.path] = self._rows[prop.path].spin.value()
 
     def _scrub_dragged(self, prop: Prop, dx: float) -> None:
+        if self.locked or prop.path not in self._scrub_base:
+            return
         paso = max(0.01, (prop.hi - prop.lo) / 400.0)
         v = max(prop.lo, min(prop.hi, self._scrub_base[prop.path] + dx * paso))
         self.edit(prop.path, round(v, prop.decimals), commit=False)
 
     def _scrub_finished(self, prop: Prop) -> None:
+        if self.locked:
+            return
         self.committed.emit(prop.label)
 
     # --- cronómetro y flechas --------------------------------------------------------
@@ -837,6 +919,9 @@ class EffectControlsDock(QDockWidget):
         """Prende o apaga el cronómetro. Devuelve si cambió algo."""
         prop = self._prop(path)
         clip = self.clip
+        if self.locked:
+            self.refresh()
+            return False
         animada = animate.is_animated(clip, path)
         if on and not animada:
             animate.add_key(clip, path, round(self.local, 4), read_raw(clip, prop, self.local))
@@ -875,6 +960,8 @@ class EffectControlsDock(QDockWidget):
         """◆: quita el keyframe del playhead, o pone uno (y anima la propiedad)."""
         prop = self._prop(path)
         clip = self.clip
+        if self.locked:
+            return
         if key_here(clip, prop, self.local, self.tolerance) is not None:
             animate.remove_key(clip, path, self.local, self.tolerance)
             self.refresh()
@@ -887,6 +974,8 @@ class EffectControlsDock(QDockWidget):
     # --- restablecer ---------------------------------------------------------------
 
     def reset_group(self, gid: str) -> None:
+        if self.locked:
+            return
         for g, titulo, props in self._groups:
             if g == gid:
                 restore(self.clip, props)

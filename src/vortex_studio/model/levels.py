@@ -24,9 +24,11 @@ OPACITY = "opacidad"
 PATHS = {VOLUME: "gain", OPACITY: "transform.opacity"}
 
 # El volumen de un clip llega a 4.0 lineal (+12 dB); abajo del piso es silencio.
+# El tope sale de `animate.PARAMS["gain"]`: una sola constante para la banda, el
+# panel y el editor de keyframes.
+GAIN_MAX = animate.PARAMS["gain"].maximum
 DB_MIN = -40.0
-DB_MAX = 12.0
-GAIN_MAX = 10 ** (DB_MAX / 20.0)
+DB_MAX = 20.0 * math.log10(GAIN_MAX)
 
 
 def gain_to_db(gain: float) -> float:
@@ -38,6 +40,20 @@ def db_to_gain(db: float) -> float:
     if db <= DB_MIN:
         return 0.0
     return min(GAIN_MAX, 10 ** (db / 20.0))
+
+
+def values_to_fraction(kind: str, valores):
+    """Lo mismo que `value_to_y` de la banda pero para todo un arreglo NumPy.
+
+    Devuelve la fracción de arriba (0) a abajo (1) dentro de la banda.
+    """
+    import numpy as np
+    v = np.asarray(valores, dtype=np.float64)
+    if kind == VOLUME:
+        db = 20.0 * np.log10(np.maximum(v, 1e-6))
+        db = np.clip(db, DB_MIN, DB_MAX)
+        return (DB_MAX - db) / (DB_MAX - DB_MIN)
+    return 1.0 - np.clip(v, 0.0, 1.0)
 
 
 def band_kind(clip, track_kind: str) -> str | None:
