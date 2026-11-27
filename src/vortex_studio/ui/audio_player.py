@@ -162,7 +162,9 @@ class AudioPlayer(QObject):
         """
         if self._sink is None or not self._levels:
             return 0.0, 0.0, False
-        ahora = int(self._sink.processedUSecs() / 1_000_000.0 * RATE)
+        # Lo que ya salió por la tarjeta, en muestras de salida: `position`
+        # cuenta en tiempo de la secuencia (a 2×, el doble), así que se divide.
+        ahora = int(self.position() / (getattr(self, "_rate", 1.0) or 1.0) * RATE)
         # Lo que sonó en (previo, ahora]. Si no se avanzó, al menos la muestra
         # de ahora: sin eso la barra se caería a cero entre salto y salto.
         previo = min(self._reported, ahora - 1)
