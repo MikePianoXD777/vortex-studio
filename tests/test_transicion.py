@@ -90,7 +90,11 @@ def test_el_cruce_cambia_la_imagen(ventana, media):
                    for y in range(0, img.height(), 8)
                    for x in range(0, img.width(), 8))
 
-    primero, segundo = dos_clips(ventana, media)
+    # Dos clips distintos: partido de uno solo, el entrante lee ahora las colas
+    # del archivo (lo que había antes de su entrada) y se vería igual que el saliente.
+    ventana._place_video(media["mudo"])
+    ventana._place_video(media["gris"])
+    primero, segundo = ventana.sequence.video_tracks()[-1].clips
     corte = segundo.start
 
     ventana._seek(corte - 0.4)

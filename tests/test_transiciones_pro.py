@@ -458,3 +458,156 @@ def test_el_selector_del_clip_tiene_las_nuevas_y_la_direccion(ventana, colores):
     assert ventana.sequence.video_tracks()[-1].clips[1].transition_dir == tr.LEFT
     panel._transition.setCurrentText(tr.IRIS)
     assert [panel._direction.itemText(i) for i in range(2)] == ["Círculo", "Rombo"]
+
+
+# --- correcciones de la revisión ---------------------------------------------------
+
+def test_el_piso_de_duracion_no_se_sale_del_clip(ventana, colores):
+    salida, entra = par(ventana, colores, CROSS)
+    ventana.set_dissolve(0.0)
+    entra.duration = 0.07
+    assert ventana._put_transition(entra, tr.WIPE, "", 1.0, False)
+    assert entra.dissolve == pytest.approx(0.07)        # el tope manda sobre el piso de 0.05
+
+
+def test_un_clip_de_menos_de_dos_cuadros_no_lleva_transicion(ventana, colores):
+    salida, entra = par(ventana, colores, CROSS)
+    ventana.set_dissolve(0.0)
+    entra.duration = 0.04
+    assert not ventana._put_transition(entra, tr.WIPE, "", 1.0, False)
+    assert entra.dissolve == 0.0
+    assert "2 cuadros" in ventana.statusBar().currentMessage()
+
+
+@pytest.mark.parametrize("malo", [["x"], {"a": 1}, 5, None, "No existe"])
+def test_un_tipo_dañado_no_truena(malo):
+    from vortex_studio.model import Sequence
+
+    seq = Sequence.default()
+    pista = seq.video_tracks()[-1]
+    pista.add(Clip("/tmp/a.mp4", 0.0, 4.0))
+    pista.add(Clip("/tmp/b.mp4", 4.0, 4.0, dissolve=2.0, transition=malo))
+    seq.video_stack_at(4.0)         # no debe tronar con un tipo que no es de la lista
+    seq.audio_clips()
+
+
+def test_el_guardado_corrige_tipo_y_direccion_dañados(tmp_path):
+    proyecto = Project()
+    pista = proyecto.active.video_tracks()[-1]
+    pista.add(Clip("/tmp/a.mp4", 0.0, 2.0))
+    pista.add(Clip("/tmp/b.mp4", 2.0, 2.0, dissolve=1.0, transition=tr.PUSH))
+    ruta = save_project(proyecto, tmp_path / "p")
+    datos = json.loads(ruta.read_text(encoding="utf-8"))
+
+    def daña(nodo):
+        if isinstance(nodo, dict):
+            if nodo.get("transition") == tr.PUSH:
+                nodo["transition"] = ["x"]
+                nodo["transition_dir"] = 7
+            for v in nodo.values():
+                daña(v)
+        elif isinstance(nodo, list):
+            for v in nodo:
+                daña(v)
+
+    daña(datos)
+    ruta.write_text(json.dumps(datos), encoding="utf-8")
+    c = load_project(ruta).active.video_tracks()[-1].clips[1]
+    assert c.transition == CROSS and c.transition_dir == ""
+
+
+def test_un_recorte_no_deja_la_transicion_mas_larga_que_el_clip():
+    from vortex_studio.model import Sequence
+
+    seq = Sequence.default()
+    pista = seq.video_tracks()[-1]
+    pista.add(Clip("/tmp/a.mp4", 0.0, 4.0))
+    pista.add(Clip("/tmp/b.mp4", 4.0, 0.5, dissolve=2.0, transition=CROSS))
+    assert seq.dissolve_at(4.3) is None          # tope: 0.5 s en total, ±0.25 del corte
+    assert seq.dissolve_at(4.2) is not None
+    assert seq.dissolve_at(3.7) is None
+
+
+@pytest.mark.parametrize("par_", TODAS, ids=_id)
+def test_un_cuadro_vacio_pasa_tal_cual(par_):
+    import warnings
+
+    kind, direction = par_
+    a = np.zeros((0, 0, 3), np.uint8)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert fx.render(kind, direction, a, a, 0.5) is a
+        from PySide6.QtGui import QImage
+        assert fx.blend_images(kind, direction, QImage(), QImage(), 0.5).isNull()
+
+
+@pytest.fixture(scope="module")
+def contador(tmp_path_factory):
+    """Un video cuyo rojo sube con el número de cuadro: 10 cuadros por segundo, 4 por cuadro."""
+    from tests.conftest import FFMPEG
+
+    ruta = tmp_path_factory.mktemp("contador") / "contador.mp4"
+    subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                    "color=c=black:size=160x90:rate=10:duration=6,format=gbrp,"
+                    "geq=r='min(255,N*4)':g='0':b='0'",
+                    "-c:v", "libx264", "-pix_fmt", "yuv444p", "-crf", "0", str(ruta)],
+                   check=True)
+    return ruta
+
+
+def rojo_de(frame) -> float:
+    arr = np.frombuffer(frame.data, np.uint8).reshape(frame.height, frame.stride)
+    return float(arr[:, :frame.width * 3].reshape(frame.height, frame.width, 3)[..., 0].mean())
+
+
+def tres_clips(ventana, contador):
+    ventana.set_format(160, 90)
+    ventana._place_video(contador)
+    pista = ventana.sequence.video_tracks()[-1]
+    for t in (2.0, 4.0):
+        ventana._seek(t)
+        ventana.timeline.select(next(c for c in pista.clips if c.contains(t)))
+        ventana.cut_at_playhead()
+    pista = ventana.sequence.video_tracks()[-1]
+    salida, entra = pista.clips[0], pista.clips[1]
+    ventana.timeline.select(entra)
+    ventana.set_dissolve(1.0, CROSS)
+    return salida, entra
+
+
+def test_durante_el_cruce_se_lee_el_material_mas_alla_del_borde(ventana, contador):
+    """Las colas (handles): el entrante muestra lo que había antes de su punto de entrada."""
+    salida, entra = tres_clips(ventana, contador)
+    assert entra.in_point == pytest.approx(2.0)
+    r = ventana._renderer()
+    # Entrante, medio segundo antes de empezar: segundo 1.5 del archivo (cuadro 15 → rojo 60).
+    antes = rojo_de(r.frame_of(entra, entra.start - 0.5))
+    assert antes == pytest.approx(60, abs=6)
+    # Saliente, medio segundo después de acabar: segundo 2.5 (cuadro 25 → rojo 100).
+    despues = rojo_de(r.frame_of(salida, salida.end + 0.5))
+    assert despues == pytest.approx(100, abs=6)
+    # Dentro de su tramo todo sigue igual.
+    assert rojo_de(r.frame_of(entra, entra.start + 0.5)) == pytest.approx(100, abs=6)
+
+
+def test_sin_material_atras_se_congela(ventana, contador):
+    """Un clip que empieza en el segundo 0 del archivo no tiene cola: se queda en el primer cuadro."""
+    ventana.set_format(160, 90)
+    ventana._place_video(contador)
+    ventana._place_video(contador)
+    pista = ventana.sequence.video_tracks()[-1]
+    primero, segundo = pista.clips
+    segundo_in = segundo.in_point
+    assert segundo_in == 0.0
+    r = ventana._renderer()
+    assert rojo_de(r.frame_of(segundo, segundo.start - 0.5)) < 8
+
+
+def test_preview_y_exportacion_leen_las_mismas_colas(ventana, contador):
+    salida, entra = tres_clips(ventana, contador)
+    t = entra.start - 0.4
+    ventana._seek(t)
+    en_pantalla = ventana.preview.current_image()
+    exportado = cuadro_exportado(ventana, t)
+    d = np.abs(fx._array(en_pantalla).astype(int) - fx._array(exportado).astype(int))
+    assert d.mean() < 2.5

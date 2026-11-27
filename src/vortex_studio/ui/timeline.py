@@ -804,7 +804,7 @@ class TimelineWidget(QWidget):
                 continue
 
             painter.setPen(QPen(DISSOLVE_EDGE, 1))
-            painter.setBrush(DIP_FILLS.get(getattr(clip, "transition", ""), DISSOLVE))
+            painter.setBrush(DIP_FILLS.get(str(getattr(clip, "transition", "")), DISSOLVE))
             painter.drawRect(rect)
 
             # El moño: dos diagonales cruzadas, como en cualquier editor.

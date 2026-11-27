@@ -111,6 +111,7 @@ from vortex_studio.ui.renderer import (
     inside,
     layer_for,
     local_in,
+    material_time,
     overlays_at,
     titles_at,
 )
@@ -2201,7 +2202,7 @@ class MainWindow(TransitionsMixin, QMainWindow):
                 continue
             vista = animate.view(clip, local_in(clip, t))
             trabajo = FrameJob.make(id(clip), self._preview_path(clip),
-                                    clip.source_time(inside(clip, t)), vista.color,
+                                    material_time(clip, t), vista.color,
                                     vista.chroma, sampling=getattr(clip, "interpolation", None))
             plan.append((clip, trabajo, peso))
         return plan

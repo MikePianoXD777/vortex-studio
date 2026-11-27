@@ -67,6 +67,24 @@ def inside(clip, t: float) -> float:
     return min(max(t, clip.start), clip.end - 1e-6)
 
 
+def material_time(clip, t: float) -> float:
+    """El segundo del archivo que le toca a ese clip en el instante `t` de la pista.
+
+    Dentro del clip es `source_time`. Durante una transición, `t` cae fuera de
+    su tramo (el entrante antes de empezar, el saliente después de acabar):
+    ahí se lee el material real que el archivo tiene más allá del borde, como
+    las colas (handles) de Premiere, en vez de congelar el cuadro. Solo se
+    congela cuando no hay más material: antes del segundo 0 del archivo, o
+    pasado su final (el decodificador entrega entonces su último cuadro).
+    Las anidadas se quedan recortadas: su hija no tiene colas.
+    """
+    if isinstance(clip, NestedClip):
+        return clip.source_time(inside(clip, t))
+    if clip.start <= t < clip.end:
+        return clip.source_time(t)
+    return max(0.0, clip.source_time(t))
+
+
 def local_in(item, t: float) -> float:
     """Segundos desde el inicio del elemento, dentro de su tramo."""
     return max(0.0, min(t, item.start + item.duration) - item.start)
@@ -184,7 +202,7 @@ class SequenceRenderer:
             fuente = self.sources.get(id(clip), clip.source)
             color = animate.view(clip, local_in(clip, t)).color
             vista = animate.view(clip, local_in(clip, t))
-            momento = clip.source_time(inside(clip, t))
+            momento = material_time(clip, t)
             llave = getattr(vista, "chroma", None)
             llave = llave if llave is not None and llave.is_on else None
             muestreo = getattr(clip, "interpolation", SAMPLE_NEAREST)

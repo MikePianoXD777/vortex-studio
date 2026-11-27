@@ -342,6 +342,8 @@ _RENDERERS = {
 def render(kind: str, direction: str, a: np.ndarray, b: np.ndarray, p: float) -> np.ndarray:
     """El cuadro de la transición en el avance `p` (0 = `a`, 1 = `b`)."""
     p = min(1.0, max(0.0, float(p)))
+    if a.size == 0 or b.size == 0 or a.shape != b.shape:
+        return a            # un cuadro vacío (o de otro tamaño) pasa tal cual
     if p <= 0.0:
         return a
     if p >= 1.0:
@@ -354,5 +356,7 @@ def render(kind: str, direction: str, a: np.ndarray, b: np.ndarray, p: float) ->
 
 def blend_images(kind: str, direction: str, a: QImage, b: QImage, p: float) -> QImage:
     """Lo mismo con `QImage`: lo que llama el compositor."""
+    if a.isNull() or b.isNull() or a.width() == 0 or a.height() == 0:
+        return a.copy()
     salida = render(kind, direction, _array(a), _array(b), p)
     return _qimage(salida).copy()

@@ -419,8 +419,10 @@ class Sequence:
                 saliente = track.before(entrante)
                 if not isinstance(saliente, Clip) or not saliente.link:
                     continue
+                d = min(d, entrante.duration, saliente.duration)    # un recorte la pudo dejar larga
                 corte = entrante.start
-                cruzada = DIP_COLORS.get(getattr(entrante, "transition", CROSS)) is None
+                tipo_audio = getattr(entrante, "transition", CROSS)
+                cruzada = not isinstance(tipo_audio, str) or DIP_COLORS.get(tipo_audio) is None
 
                 for a_in in clips:
                     if getattr(a_in, "link", "") != entrante.link or abs(a_in.start - corte) > 1e-6:
@@ -448,6 +450,7 @@ class Sequence:
                         or not any(c is a_in for c in clips)
                         or not any(c is a_out for c in clips)):
                     continue
+                d = min(d, a_in.duration, a_out.duration)
                 clave = (id(a_out), id(a_in))
                 if clave not in pares:
                     pares[clave] = (d, True, a_in.start, a_out, a_in,
@@ -549,6 +552,11 @@ class Sequence:
             if saliente is None:
                 continue
 
+            # Un recorte pudo dejar a uno de los dos más corto que la
+            # transición: no puede durar más que el material de ninguno.
+            d = min(d, clip.duration, saliente.duration)
+            if d <= 0:
+                continue
             desde, hasta = clip.start - d / 2, clip.start + d / 2
             if desde <= t < hasta:
                 return saliente, clip, (t - desde) / d
@@ -594,6 +602,8 @@ class Sequence:
             if cruce is not None:
                 saliente, entrante, avance = cruce
                 tipo = getattr(entrante, "transition", CROSS)
+                if not isinstance(tipo, str):
+                    tipo = CROSS            # un archivo dañado no debe tronar el render
                 if is_fx(tipo):
                     # Mezcla píxel por píxel: la marca va encima de las dos
                     # capas (al revertir, queda después de ellas). Cada una a

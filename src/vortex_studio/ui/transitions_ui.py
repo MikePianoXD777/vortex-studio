@@ -98,9 +98,15 @@ class TransitionsMixin:
         anterior = track.before(clip) if track else None
         if not isinstance(anterior, Clip):
             return False
+        corto = min(clip.duration, anterior.duration)
+        if corto < 2 / max(1.0, self.sequence.fps):
+            self.statusBar().showMessage(
+                "Ese clip dura menos de 2 cuadros: no cabe una transición.", 4500)
+            return False
         if seconds is None:
             seconds = clip.dissolve if clip.dissolve > 0 else tr.DEFAULT_DURATION
-        clip.dissolve = max(0.05, min(seconds, clip.duration, anterior.duration))
+        # Primero el piso y luego el tope: el material manda sobre el mínimo.
+        clip.dissolve = min(max(0.05, seconds), corto)
         clip.transition = kind
         clip.transition_dir = "" if audio else tr.valid_direction(kind, direction)
         return True
