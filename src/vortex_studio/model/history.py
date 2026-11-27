@@ -24,10 +24,17 @@ class History:
         self._states: list[tuple[str, dict, frozenset]] = []
         self._index = -1
         self._limit = limit
+        # Lo que no es de la secuencia pero también se deshace (las carpetas
+        # del panel Proyecto): `extra()` da su estado como dict, `extra_apply`
+        # lo vuelve a poner. Los pone la ventana; sin ellos todo sigue igual.
+        self.extra = None
+        self.extra_apply = None
+        self._extras: list = [None]
 
     def reset(self, sequence: Sequence) -> None:
         """Arranca el historial desde este estado, sin nada que deshacer."""
         self._states = [("Inicio", sequence_to_dict(sequence), frozenset())]
+        self._extras = [self._extra_now()]
         self._index = 0
 
     def push(self, sequence: Sequence, label: str, creates=()) -> None:
@@ -44,15 +51,28 @@ class History:
         """
         snapshot = sequence_to_dict(sequence)
         creadas = frozenset(creates)
-        if self._index >= 0 and snapshot == self._states[self._index][1] and not creadas:
+        extra = self._extra_now()
+        if self._index >= 0 and snapshot == self._states[self._index][1] and not creadas \
+                and extra == self._extras[self._index]:
             return  # nada cambió de verdad
 
         del self._states[self._index + 1:]
+        del self._extras[self._index + 1:]
         self._states.append((label, snapshot, creadas))
+        self._extras.append(extra)
 
         if len(self._states) > self._limit:
             self._states.pop(0)
+            self._extras.pop(0)
         self._index = len(self._states) - 1
+
+    def _extra_now(self):
+        return self.extra() if self.extra is not None else None
+
+    def _apply_extra(self) -> None:
+        estado = self._extras[self._index] if self._index < len(self._extras) else None
+        if estado is not None and self.extra_apply is not None:
+            self.extra_apply(estado)
 
     @property
     def can_undo(self) -> bool:
@@ -84,10 +104,12 @@ class History:
         if not self.can_undo:
             return None
         self._index -= 1
+        self._apply_extra()
         return sequence_from_dict(self._states[self._index][1])
 
     def redo(self) -> Sequence | None:
         if not self.can_redo:
             return None
         self._index += 1
+        self._apply_extra()
         return sequence_from_dict(self._states[self._index][1])

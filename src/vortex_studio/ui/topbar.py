@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenuBar, QPushButton, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenuBar, QPushButton, QVBoxLayout, QWidget
 
 from vortex_studio.ui import theme
 
@@ -49,7 +49,15 @@ class TopBar(QWidget):
         self.export_button.setFocusPolicy(Qt.NoFocus)
         self.export_button.setToolTip("Exportar video  ·  Ctrl+E")
 
-        layout = QHBoxLayout(self)
+        # Dos filas: la de siempre (marca, menús, Exportar) y, debajo, una franja
+        # opcional para los espacios de trabajo (`add_strip`).
+        pila = QVBoxLayout(self)
+        pila.setContentsMargins(0, 0, 0, 0)
+        pila.setSpacing(0)
+        principal = QWidget()
+        pila.addWidget(principal)
+        self._stack = pila
+        layout = QHBoxLayout(principal)
         layout.setContentsMargins(16, 10, 12, 8)
         layout.setSpacing(10)
         layout.addWidget(self.logo)
@@ -60,3 +68,13 @@ class TopBar(QWidget):
         layout.addWidget(self.info)
         layout.addSpacing(8)
         layout.addWidget(self.export_button)
+
+    def add_strip(self, widget: QWidget) -> None:
+        """Una franja centrada bajo la barra: la de los espacios de trabajo."""
+        fila = QWidget()
+        caja = QHBoxLayout(fila)
+        caja.setContentsMargins(16, 0, 12, 4)
+        caja.addStretch(1)
+        caja.addWidget(widget)
+        caja.addStretch(1)
+        self._stack.addWidget(fila)

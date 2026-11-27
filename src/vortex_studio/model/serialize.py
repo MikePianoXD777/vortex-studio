@@ -34,6 +34,7 @@ from vortex_studio.model.plugins import clean_effects
 from vortex_studio.model.curves import Curves
 from vortex_studio.model.mask import Mask
 from vortex_studio.model.multicam import MulticamClip
+from vortex_studio.model.bins import Organizer
 from vortex_studio.model.media import MediaInfo, library_key
 from vortex_studio.model.overlays import AdjustmentLayer, ImageOverlay, Title
 from vortex_studio.model.project import (
@@ -568,6 +569,7 @@ def project_to_dict(project: Project, base: Path | None = None) -> dict:
         "activa": project.active.id,
         "media": media_to_list(project.media, base),
         "version_base": project.version_base,
+        "organizacion": project.organizer.to_dict(),
     }
 
 
@@ -582,6 +584,8 @@ def project_from_dict(data: dict, base: Path | None = None) -> Project:
     project.media = media_from_list(data.get("media", []), base)
     project.active_id = str(data.get("activa") or "")
     project.version_base = str(data.get("version_base") or "")
+    # Los proyectos viejos no traen carpetas: todo en la raíz.
+    project.organizer = Organizer.from_dict(data.get("organizacion"))
     return project
 
 
