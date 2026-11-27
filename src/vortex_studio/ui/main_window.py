@@ -831,8 +831,12 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
         QApplication.instance().focusChanged.connect(self._focus_changed)
 
     def toggle_source_monitor(self, mostrar=None) -> None:
-        """Ver → Monitor de origen: el panel a la izquierda del programa."""
-        if not isinstance(mostrar, bool) or mostrar is None:
+        """Ver → Monitor de origen: el panel a la izquierda del programa.
+
+        Desde el menú llega `checked` (False, la acción no es marcable): eso
+        no es «ocultar», es «cambiar». Solo `open_in_source` pide mostrar.
+        """
+        if mostrar is not True:
             mostrar = not self.source_monitor.isVisible()
         self.source_monitor.setVisible(mostrar)
         if not mostrar:
@@ -4346,6 +4350,16 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
             t = self._origin + self._direction * (self._elapsed.elapsed() / 1000.0) * self._speed
 
         if self._direction < 0 and t <= start:
+            if self._loop:
+                # Hacia atrás con repetir: vuelve a empezar desde la salida.
+                self._origin = end
+                self._elapsed.restart()
+                if self._audio_on:
+                    self._audio_on = self.audio.start(self._audio_clips(), start, end,
+                                                      self.sequence.audio_mix_options(),
+                                                      rate=self._speed, reverse=True)
+                self._seek(end)
+                return
             self._pause()
             self._seek(start)
             return
@@ -4354,8 +4368,10 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
                 self._origin = start
                 self._elapsed.restart()
                 if self._audio_on:
+                    # A la misma velocidad: sin `rate` la segunda vuelta sonaba a 1×.
                     self._audio_on = self.audio.start(self._audio_clips(), start, end,
-                                                      self.sequence.audio_mix_options())
+                                                      self.sequence.audio_mix_options(),
+                                                      rate=self._speed)
                 self._seek(start)
                 return
             self._pause()

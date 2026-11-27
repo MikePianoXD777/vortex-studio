@@ -56,6 +56,27 @@ def _is_in(item, grupo) -> bool:
     return any(item is x for x in grupo)
 
 
+def _with_linked(sequence: Sequence, pistas: list, a: float, b: float) -> list:
+    """Las pistas pedidas más las de los enlazados de lo que tocan entre `a` y `b`.
+
+    Sin esto, con A1 apagada como destino, extraer o insertar en V1 cortaba
+    el video y dejaba su audio entero: quedaban desfasados para siempre.
+    Premiere edita el par junto; aquí igual (si la pista no está bloqueada).
+    """
+    salida = list(pistas)
+    for track in pistas:
+        for clip in track.clips:
+            toca = (clip.start < b - EPS and clip.end > a + EPS) if b > a else \
+                   (clip.start < a - EPS < clip.end - 2 * EPS)
+            if not toca or not getattr(clip, "link", ""):
+                continue
+            for otro in sequence.linked(clip):
+                pista = sequence.track_of(otro)
+                if pista is not None and not pista.locked and not _is_in(pista, salida):
+                    salida.append(pista)
+    return salida
+
+
 def _room_left(track, t: float, skip=()) -> float:
     """Cuánto se puede recorrer a la izquierda lo que empieza en `t` o después.
 
@@ -301,7 +322,7 @@ def rate_stretch(sequence: Sequence, item, edge: str, edge_time: float, partners
         nueva = edge_time - item.start
     else:
         nueva = item.end - edge_time
-    nueva = max(minimo, min(maximo, nueva, ))
+    nueva = max(minimo, min(maximo, nueva))
 
     # Sin pisar a los vecinos.
     for clip in grupo:
@@ -392,7 +413,8 @@ def lift_range(sequence: Sequence, a: float, b: float, tracks=None) -> bool:
     """Quita lo que hay entre `a` y `b` y deja el hueco (Elevar, `;`)."""
     if b - a < EPS:
         return False
-    return _cut_range(sequence, a, b, _tracks(sequence, tracks))
+    pistas = _tracks(sequence, tracks)
+    return _cut_range(sequence, a, b, _with_linked(sequence, pistas, a, b))
 
 
 def extract_range(sequence: Sequence, a: float, b: float, tracks=None) -> bool:
@@ -403,7 +425,7 @@ def extract_range(sequence: Sequence, a: float, b: float, tracks=None) -> bool:
     """
     if b - a < EPS:
         return False
-    pistas = _tracks(sequence, tracks)
+    pistas = _with_linked(sequence, _tracks(sequence, tracks), a, b)
     quitado = _cut_range(sequence, a, b, pistas)
     # Tras cortar, lo que empieza en `b` o después baja a `a`. En las pistas
     # cortadas el hueco ya existe; en las demás, `shift_after` lo comprueba.
@@ -455,8 +477,10 @@ def insert_items(sequence: Sequence, placements, t: float) -> bool:
     if largo <= EPS:
         return False
     destino = [track for track, _ in placements]
+    # Lo que se parte: las pistas que reciben y las de los enlazados de lo partido.
+    destino = _with_linked(sequence, _tracks(sequence, destino), t, t)
     enlaces: dict[str, str] = {}
-    for track in _tracks(sequence, destino):
+    for track in destino:
         for clip in list(track.clips):
             if clip.start < t - EPS < clip.end - 2 * EPS:
                 cola = split_item(sequence, clip, t)
@@ -474,6 +498,7 @@ def insert_items(sequence: Sequence, placements, t: float) -> bool:
     for track, item in placements:
         item.start = t + item.start
         track.add(item)
+    _drop_slivers(sequence, destino)
     return True
 
 
@@ -485,7 +510,18 @@ def overwrite_items(sequence: Sequence, placements, t: float) -> bool:
         item.start = t + item.start
         track.add(item)
         overwrite(track, item)
+    _drop_slivers(sequence, [track for track, _ in placements])
     return True
+
+
+def _drop_slivers(sequence: Sequence, pistas) -> None:
+    """Quita los restos de menos de medio cuadro que deja pisar casi en un corte.
+
+    Un clip de 3 ms no se ve, no se puede agarrar y estorba a Q, W y ↑/↓.
+    """
+    minimo = sequence.frame_duration / 2
+    for track in pistas:
+        track.clips = [c for c in track.clips if c.duration >= minimo]
 
 
 # --- seleccionar ----------------------------------------------------------
@@ -495,6 +531,8 @@ def select_forward(sequence: Sequence, t: float, track=None, backward: bool = Fa
 
     Con `track`, solo en esa pista (Premiere: Mayús+clic con la herramienta).
     """
+    if track is not None and track.locked:
+        return []           # una pista bloqueada no se arrastra
     pistas = [track] if track is not None else [p for p in sequence.tracks if not p.locked]
     salida = []
     for pista in pistas:

@@ -383,7 +383,10 @@ class SourceMonitor(QWidget):
             return
         if self._playing and not restart:
             return
+        # Reiniciar conserva lo que pidió J/L: `pause` lo regresa a 1× adelante.
+        velocidad, direccion = self._speed, self._direction
         self.pause()
+        self._speed, self._direction = velocidad, direccion
         a, b = self.selected_range()
         if self._direction > 0 and self.playhead >= b - 1e-3:
             self.seek(a)

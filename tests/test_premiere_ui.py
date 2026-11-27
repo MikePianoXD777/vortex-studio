@@ -359,3 +359,43 @@ def test_pegar_e_insertar_empuja_lo_de_despues(ventana, media):
     assert ventana.history.undo_label == "Pegar e insertar"
     ventana.undo()
     assert ventana.sequence.duration == pytest.approx(6.0, abs=0.05)
+
+
+# --- lo que encontró la revisión ---------------------------------------------
+
+def test_l_en_el_origen_acelera_mientras_reproduce(ventana, media):
+    ventana.open_in_source(media["sonoro"])
+    m = ventana.source_monitor
+    m.seek(0.0)
+    m.shuttle(1)
+    assert m.playing and m._speed == 1.0
+    m.shuttle(1)
+    assert m._speed == 2.0
+    m.shuttle(-1)
+    assert m._direction == -1 and m._speed == 1.0
+    m.pause()
+
+
+def test_el_menu_muestra_y_oculta_el_monitor_de_origen(ventana):
+    assert not ventana.source_monitor.isVisible()
+    ventana.toggle_source_monitor(False)        # lo que manda `triggered`
+    assert ventana.source_monitor.isVisible()
+    ventana.toggle_source_monitor(False)
+    assert not ventana.source_monitor.isVisible()
+
+
+def test_la_repeticion_conserva_la_velocidad_del_audio(ventana, media):
+    ventana._place_video(media["sonoro"])
+    if not ventana.audio.available:
+        pytest.skip("sin salida de audio")
+    ventana._loop = True
+    ventana.set_speed(2.0)
+    ventana._seek(5.9)
+    ventana.toggle_play()
+    ventana._origin = 7.0           # como si ya hubiera pasado el final
+    ventana._tick()
+    assert ventana.timeline.playhead == pytest.approx(0.0, abs=0.05)
+    assert ventana.audio._rate == pytest.approx(2.0)
+    ventana._pause()
+    ventana._loop = False
+    ventana.set_speed(1.0)

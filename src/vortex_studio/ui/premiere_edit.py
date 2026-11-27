@@ -291,6 +291,9 @@ class PremiereEditMixin:
             pistas = [p for p in destino if p.kind == "audio"]
             if pistas:
                 colocaciones.append((pistas[0], audio))
+            elif video is None:
+                self.statusBar().showMessage("No hay pista de audio de destino.", 4000)
+                return None
         if video is not None and audio is not None and len(colocaciones) == 2:
             video.link = audio.link = new_link()
         return colocaciones

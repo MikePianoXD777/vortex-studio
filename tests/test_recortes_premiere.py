@@ -266,3 +266,45 @@ def test_destino_se_guarda():
         pytest.skip("serialize no expone sequence_to_dict")
     otra = serialize.sequence_from_dict(datos)
     assert otra.tracks[1].target is False and otra.tracks[0].target is True
+
+
+# --- lo que encontró la revisión ---------------------------------------------
+
+def test_extraer_sin_destino_en_a1_no_desfasa_el_audio_enlazado():
+    v, a = _clip(0, 10, name="v", link="L"), _clip(0, 10, name="a", link="L")
+    pista_a = _a1(a)
+    pista_a.target = False
+    seq = _seq(_v1(v), pista_a)
+    assert trims.extract_range(seq, 2.0, 4.0, trims.targeted(seq))
+    assert [(round(c.start, 3), round(c.duration, 3)) for c in seq.tracks[0].clips] == \
+           [(0.0, 2.0), (2.0, 6.0)]
+    assert [(round(c.start, 3), round(c.duration, 3)) for c in seq.tracks[1].clips] == \
+           [(0.0, 2.0), (2.0, 6.0)]
+
+
+def test_insertar_sin_destino_en_a1_parte_tambien_el_audio_enlazado():
+    v, a = _clip(0, 10, name="v", link="L"), _clip(0, 10, name="a", link="L")
+    pista_a = _a1(a)
+    pista_a.target = False
+    seq = _seq(_v1(v), pista_a)
+    assert trims.insert_items(seq, [(seq.tracks[0], _clip(0, 2, name="n"))], 3.0)
+    colas_v = [c for c in seq.tracks[0].clips if c.name == "v"]
+    colas_a = seq.tracks[1].clips
+    assert [round(c.start, 3) for c in colas_a] == [0.0, 5.0]
+    assert colas_v[1].start == pytest.approx(colas_a[1].start)
+    assert colas_v[1].link and colas_v[1].link == colas_a[1].link   # siguen enlazados
+
+
+def test_seleccionar_hacia_adelante_en_pista_bloqueada_no_toma_nada():
+    pista = _v1(_clip(0, 4, name="a"))
+    pista.locked = True
+    seq = _seq(pista)
+    assert trims.select_forward(seq, 0.0, track=pista) == []
+
+
+def test_sobrescribir_no_deja_restos_de_milisegundos():
+    v = _clip(0, 10, name="v")
+    seq = _seq(_v1(v))
+    nuevo = _clip(0, 4.997, name="n")
+    trims.overwrite_items(seq, [(seq.tracks[0], nuevo)], 0.0)
+    assert all(c.duration >= 1 / FPS / 2 for c in seq.tracks[0].clips)
