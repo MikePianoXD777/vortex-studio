@@ -115,6 +115,7 @@ from vortex_studio.ui.keyframe_editor import KeyframeEditor
 from vortex_studio.ui.scopes import ScopesDock
 from vortex_studio.ui.text_panel import TextDock
 from vortex_studio.ui.essential_panel import EssentialSoundDock
+from vortex_studio.ui.effect_controls import EffectControlsDock
 from vortex_studio.ui.mixer_panel import MixerPanel
 from vortex_studio.ui.transitions_ui import TransitionsMixin
 from vortex_studio.model import subtitles
@@ -327,6 +328,7 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
         # Audio como en Premiere: mezclador de pistas y Audio esencial.
         self.mixer_panel = MixerPanel()
         self.essential_panel = EssentialSoundDock()
+        self.effect_controls = EffectControlsDock()     # Controles de efectos (Premiere)
         self._init_transitions()
 
         # Proxies: interruptor global, recordado entre sesiones.
@@ -453,7 +455,8 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
         splitter.setChildrenCollapsible(False)
         self.setCentralWidget(splitter)
 
-        for dock in (self.queue_panel, self.keyframe_editor, self.scopes, self.text_panel_dock):
+        for dock in (self.queue_panel, self.keyframe_editor, self.scopes, self.text_panel_dock,
+                     self.effect_controls):
             style_dock(dock, show_title=True)
 
         self.addDockWidget(Qt.RightDockWidgetArea, self.panel)
@@ -469,6 +472,8 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
         self.mixer_panel.hide()
         self.addDockWidget(Qt.RightDockWidgetArea, self.essential_panel)
         self.essential_panel.hide()
+        self.addDockWidget(Qt.BottomDockWidgetArea, self.effect_controls)
+        self.effect_controls.hide()
         self.mixer_panel.visibilityChanged.connect(
             lambda visible: visible and self.mixer_panel.set_sequence(self.sequence))
         self.scopes.visibilityChanged.connect(
@@ -825,6 +830,7 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
         ver.addAction(self.text_panel_dock.toggleViewAction())
         ver.addAction(self.mixer_panel.toggleViewAction())
         ver.addAction(self.essential_panel.toggleViewAction())
+        ver.addAction(self.effect_controls.toggleViewAction())
 
         self._classify_actions()
         self._update_history_actions()
@@ -947,6 +953,11 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
         self.render_queue.finished.connect(self._render_finished)
         self.keyframe_editor.changed.connect(self._keyframes_edited)
         self.keyframe_editor.committed.connect(self._keyframes_committed)
+        self.effect_controls.changed.connect(self._keyframes_edited)
+        self.effect_controls.committed.connect(self._keyframes_committed)
+        self.effect_controls.seek_requested.connect(self._scrubbed)
+        self.timeline.live_edit.connect(self._sync_effect_controls)
+        self.timeline.edit_finished.connect(lambda _etiqueta: self._sync_effect_controls())
         self.proxies.ready.connect(self._proxy_ready)
         self.stabilizer.ready.connect(self._stabilize_ready)
         self.cache_worker.zone_ready.connect(lambda _firma: self._refresh_render_bar())
@@ -3890,6 +3901,22 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
         destino = seleccion if seleccion is not None else clip
         self.keyframe_editor.set_target(
             destino, local_in(destino, t) if destino is not None else 0.0)
+        self._sync_effect_controls(t, destino)
+
+    def _sync_effect_controls(self, t: float | None = None, destino=None) -> None:
+        """Controles de efectos: solo de un clip (no de textos ni imágenes).
+
+        Se llama también al editar las bandas del timeline, para que el panel
+        muestre al instante el nivel y los keyframes que se acaban de mover.
+        """
+        t = self.timeline.playhead if t is None else t
+        if destino is None:
+            destino = self.timeline.selected or self.sequence.top_clip_at(t)
+        es_clip = isinstance(destino, Clip)
+        pista_fx = self.sequence.track_of(destino) if es_clip else None
+        self.effect_controls.set_target(
+            destino if es_clip else None, local_in(destino, t) if es_clip else 0.0,
+            bool(pista_fx is not None and pista_fx.kind == "audio"), self.sequence.safe_fps)
 
     def normalize_loudness(self, target: float = -14.0, clips=None) -> dict:
         """Lleva cada clip de audio a `target` LUFS ajustando su volumen.
