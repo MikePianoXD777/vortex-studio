@@ -610,7 +610,6 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
                      lambda: self.set_fade(salida=1.0))
         self._action(clip_menu, "&Quitar fundidos", None,
                      lambda: self.set_fade(entrada=0.0, salida=0.0))
-        self._action(clip_menu, "&Ganancia de audio…", None, lambda: self.audio_gain_dialog())
         clip_menu.addSeparator()
         for etiqueta, valor in (("Cámara lenta 0.25×", 0.25), ("Cámara lenta 0.5×", 0.5),
                                 ("Velocidad normal", 1.0),
@@ -662,12 +661,6 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
         self._action(clip_menu, "Fundido a &blanco (1 s)", None,
                      lambda: self.set_dissolve(1.0, DIP_WHITE))
         self._action(clip_menu, "Quitar &transición", None, lambda: self.set_dissolve(0.0))
-        self._action(clip_menu, "Aplicar la transición de &video por defecto", None,
-                     lambda: self.apply_default_transition("video"))
-        self._action(clip_menu, "Aplicar la transición de &audio por defecto", None,
-                     lambda: self.apply_default_transition("audio"))
-        self._action(clip_menu, "Aplicar las transiciones por defecto (&ambas)", None,
-                     lambda: self.apply_default_transition("ambas"))
         clip_menu.addSeparator()
         self._action(clip_menu, "&Congelar cuadro", "clip.congelar", self.freeze_frame)
         self._action(clip_menu, "&Velocidad/duración…", "clip.velocidad",
