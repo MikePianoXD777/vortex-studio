@@ -26,6 +26,7 @@ from vortex_studio.model.media import lookup
 from vortex_studio.model.overlays import AdjustmentLayer
 from vortex_studio.model.multicam import MulticamClip, angle_at, angle_count, angle_view
 from vortex_studio.model.project import SAMPLE_NEAREST, Fill, NestedClip
+from vortex_studio.model.transitions import TransitionOp
 from vortex_studio.ui.imagenes import load_image
 from vortex_studio.ui.compositor import Layer, compose, framing_of
 
@@ -108,6 +109,11 @@ def adjustment_layer(capa, t: float, weight: float) -> Layer:
 
 def fill_layer(fill: Fill, weight: float) -> Layer:
     return Layer(None, weight, None, "Normal", None, fill.color, None)
+
+
+def transition_layer(op: TransitionOp) -> Layer:
+    """La marca de una transición de mezcla: no pinta, el compositor la resuelve."""
+    return Layer(None, 1.0, None, "Normal", None, None, None, None, op)
 
 
 class SequenceRenderer:
@@ -193,7 +199,9 @@ class SequenceRenderer:
     def layers(self, t: float) -> list[Layer]:
         capas = []
         for item, peso in self.stack(t):
-            if isinstance(item, Fill):
+            if isinstance(item, TransitionOp):
+                capas.append(transition_layer(item))
+            elif isinstance(item, Fill):
                 capas.append(fill_layer(item, peso))
             elif isinstance(item, AdjustmentLayer):
                 capas.append(adjustment_layer(item, t, peso))

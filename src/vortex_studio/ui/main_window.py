@@ -99,6 +99,7 @@ from vortex_studio.ui.topbar import TopBar
 from vortex_studio.ui.widgets import Card, style_dock
 from vortex_studio.model.overlays import AdjustmentLayer, align_for_anchor
 from vortex_studio.model.project import NestedClip
+from vortex_studio.model.transitions import TransitionOp, valid_direction
 from vortex_studio.model.nesting import children_of, would_cycle
 from vortex_studio.model import render_zones
 from vortex_studio.ui import render_cache
@@ -106,6 +107,7 @@ from vortex_studio.ui.renderer import (
     SequenceRenderer,
     adjustment_layer,
     fill_layer,
+    transition_layer,
     inside,
     layer_for,
     local_in,
@@ -114,6 +116,7 @@ from vortex_studio.ui.renderer import (
 )
 from vortex_studio.ui.keyframe_editor import KeyframeEditor
 from vortex_studio.ui.scopes import ScopesDock
+from vortex_studio.ui.transitions_ui import TransitionsMixin
 from vortex_studio.model import subtitles
 from vortex_studio.model.project import Track
 from vortex_studio.model import animate
@@ -216,7 +219,7 @@ DEFAULT_TITLE_SECONDS = 3.0
 DEFAULT_IMAGE_SECONDS = 4.0
 
 
-class MainWindow(QMainWindow):
+class MainWindow(TransitionsMixin, QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.project = Project()
@@ -311,6 +314,7 @@ class MainWindow(QMainWindow):
         self.queue_panel = RenderQueuePanel(self.render_queue)
         self.keyframe_editor = KeyframeEditor()
         self.scopes = ScopesDock()
+        self._init_transitions()
 
         # Proxies: interruptor global, recordado entre sesiones.
         self.proxies = ProxyManager(self)
@@ -435,6 +439,7 @@ class MainWindow(QMainWindow):
         self.scopes.visibilityChanged.connect(
             lambda visible: visible and self.scopes.submit(self.scope_image()))
         self.queue_panel.hide()
+        self._dock_transitions()
         self.resizeDocks([self.panel, self.media_bin], [330, 250], Qt.Horizontal)
 
     def _set_snapping(self, on: bool) -> None:
@@ -574,6 +579,12 @@ class MainWindow(QMainWindow):
         self._action(clip_menu, "Fundido a &blanco (1 s)", None,
                      lambda: self.set_dissolve(1.0, DIP_WHITE))
         self._action(clip_menu, "Quitar &transición", None, lambda: self.set_dissolve(0.0))
+        self._action(clip_menu, "Aplicar la transición de &video por defecto", None,
+                     lambda: self.apply_default_transition("video"))
+        self._action(clip_menu, "Aplicar la transición de &audio por defecto", None,
+                     lambda: self.apply_default_transition("audio"))
+        self._action(clip_menu, "Aplicar las transiciones por defecto (&ambas)", None,
+                     lambda: self.apply_default_transition("ambas"))
         clip_menu.addSeparator()
         self._action(clip_menu, "&Congelar cuadro", "clip.congelar", self.freeze_frame)
         clip_menu.addSeparator()
@@ -706,6 +717,7 @@ class MainWindow(QMainWindow):
         ver.addSeparator()
         ver.addAction(self.panel.toggleViewAction())
         ver.addAction(self.media_bin.toggleViewAction())
+        ver.addAction(self.effects_dock.toggleViewAction())
         ver.addAction(self.queue_panel.toggleViewAction())
         ver.addAction(self.keyframe_editor.toggleViewAction())
         ver.addAction(self.scopes.toggleViewAction())
@@ -785,6 +797,7 @@ class MainWindow(QMainWindow):
         self.timeline.track_toggled.connect(self._track_toggled)
         self.timeline.marker_activated.connect(self.edit_marker)
         self.timeline.media_dropped.connect(self.place_media)
+        self.timeline.transition_dropped.connect(self.drop_transition)
         self.timeline.clip_activated.connect(
             lambda item: self.open_nested(item) if isinstance(item, NestedClip) else None)
         self.timeline.source_duration = self._source_duration
@@ -2169,7 +2182,7 @@ class MainWindow(QMainWindow):
         """
         plan = []
         for clip, peso in self.sequence.video_stack_at(t, self._aspect_of):
-            if isinstance(clip, (Fill, AdjustmentLayer)):
+            if isinstance(clip, (Fill, AdjustmentLayer, TransitionOp)):
                 plan.append((clip, None, peso))
                 continue
             if isinstance(clip, NestedClip):
@@ -2212,8 +2225,11 @@ class MainWindow(QMainWindow):
         trabajos = []
         for clip, trabajo, peso in self._jobs_at(t):
             if trabajo is None:
-                capas.append(adjustment_layer(clip, t, peso) if isinstance(clip, AdjustmentLayer)
-                             else fill_layer(clip, peso))
+                if isinstance(clip, TransitionOp):
+                    capas.append(transition_layer(clip))
+                else:
+                    capas.append(adjustment_layer(clip, t, peso)
+                                 if isinstance(clip, AdjustmentLayer) else fill_layer(clip, peso))
                 continue
             frame = self.frames.get(trabajo) or self.frames.latest(trabajo.key)
             trabajos.append(trabajo)
@@ -2722,7 +2738,8 @@ class MainWindow(QMainWindow):
         self._commit(f"Cámara {index + 1}")
         return True
 
-    def set_dissolve(self, seconds: float, kind: str | None = None) -> None:
+    def set_dissolve(self, seconds: float, kind: str | None = None,
+                     direction: str | None = None) -> None:
         """Pone una transición con el clip de la izquierda: cruzada, o
         pasando por negro o por blanco."""
         item = self.timeline.selected or self.sequence.top_clip_at(self.timeline.playhead)
@@ -2746,6 +2763,8 @@ class MainWindow(QMainWindow):
         item.dissolve = min(seconds, tope)
         if kind is not None:
             item.transition = kind
+        if direction is not None or kind is not None:
+            item.transition_dir = valid_direction(item.transition, direction or "")
         nombres = {CROSS: "Transición", DIP_BLACK: "Fundido a negro",
                    DIP_WHITE: "Fundido a blanco"}
         self._commit("Quitar transición" if seconds <= 0

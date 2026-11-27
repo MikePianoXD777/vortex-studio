@@ -19,16 +19,15 @@ from vortex_studio.model.mask import Mask
 from vortex_studio.model.media import MediaInfo, duration_in
 from vortex_studio.model.overlays import AdjustmentLayer, ImageOverlay, Title
 from vortex_studio.model.transform import FIT, Transform
+from vortex_studio.model.transitions import (
+    AUDIO_CONSTANT_GAIN, CROSS, DIP_BLACK, DIP_WHITE, TRANSITIONS, TransitionOp, is_fx, valid_direction,
+)
 
 SPEED_MIN = 0.25
 SPEED_MAX = 4.0
 
 # Transiciones. La cruzada mezcla los dos clips; las otras dos pasan por un
 # color: el clip de salida se funde al color y de ahí sale el de entrada.
-CROSS = "Cruzada"
-DIP_BLACK = "A negro"
-DIP_WHITE = "A blanco"
-TRANSITIONS = (CROSS, DIP_BLACK, DIP_WHITE)
 DIP_COLORS = {DIP_BLACK: "#000000", DIP_WHITE: "#ffffff"}
 # Con menos material que esto de los dos lados, el audio de una cruzada no se
 # encima: pasa por silencio como en un fundido a color. Ver
@@ -113,6 +112,7 @@ class Clip:
     blend: str = NORMAL     # cómo se combina con la pista de abajo
     mask: Mask = field(default_factory=Mask)
     transition: str = CROSS  # de qué tipo es la transición de `dissolve`
+    transition_dir: str = ""  # hacia dónde va (empujar, barrido…); "" = la de omisión
     audio_mode: str = KEEP_PITCH
     # Clips con el mismo `link` se mueven, recortan, cortan y borran juntos:
     # el video y su audio. Vacío = suelto.
@@ -434,11 +434,30 @@ class Sequence:
                         continue
                     clave = (id(a_out), id(a_in))
                     if clave not in pares or d > pares[clave][0]:
-                        pares[clave] = (d, cruzada, corte, a_out, a_in)
+                        pares[clave] = (d, cruzada, corte, a_out, a_in,
+                                        getattr(a_in, "transition", "") == AUDIO_CONSTANT_GAIN)
+
+        # Cruces de audio puro: una transición de audio puesta directamente en
+        # el corte de dos clips de una pista de audio (Efectos → Transiciones
+        # de audio). Si ya hay una por el video enlazado, esa manda.
+        for pista in self.audio_tracks():
+            for a_in in pista.clips:
+                d = float(getattr(a_in, "dissolve", 0.0) or 0.0)
+                a_out = pista.before(a_in)
+                if (d <= 0 or not isinstance(a_in, Clip) or not isinstance(a_out, Clip)
+                        or not any(c is a_in for c in clips)
+                        or not any(c is a_out for c in clips)):
+                    continue
+                clave = (id(a_out), id(a_in))
+                if clave not in pares:
+                    pares[clave] = (d, True, a_in.start, a_out, a_in,
+                                    getattr(a_in, "transition", "") == AUDIO_CONSTANT_GAIN)
+
 
         reemplazos: dict[int, object] = {}
-        for d, cruzada, corte, a_out, a_in in pares.values():
+        for d, cruzada, corte, a_out, a_in, lineal in pares.values():
             mitad = d / 2
+            extra = (True,) if lineal else ()    # ganancia constante: rampa recta
             nuevo_out = _copy.copy(reemplazos.get(id(a_out), a_out))
             nuevo_in = _copy.copy(reemplazos.get(id(a_in), a_in))
             for nuevo, original in ((nuevo_out, a_out), (nuevo_in, a_in)):
@@ -458,11 +477,11 @@ class Sequence:
                 nuevo_in.start -= antes
                 nuevo_in.in_point -= antes * velocidad
                 nuevo_in.duration += antes
-                nuevo_out._xfade.append((corte - antes, corte + despues, False))
-                nuevo_in._xfade.append((corte - antes, corte + despues, True))
+                nuevo_out._xfade.append((corte - antes, corte + despues, False) + extra)
+                nuevo_in._xfade.append((corte - antes, corte + despues, True) + extra)
             else:
-                nuevo_out._xfade.append((corte - mitad, corte, False))
-                nuevo_in._xfade.append((corte, corte + mitad, True))
+                nuevo_out._xfade.append((corte - mitad, corte, False) + extra)
+                nuevo_in._xfade.append((corte, corte + mitad, True) + extra)
 
             reemplazos[id(a_out)] = nuevo_out
             reemplazos[id(a_in)] = nuevo_in
@@ -573,7 +592,21 @@ class Sequence:
             cruce = self.track_dissolve_at(track, t)
             if cruce is not None:
                 saliente, entrante, avance = cruce
-                color = DIP_COLORS.get(getattr(entrante, "transition", CROSS))
+                tipo = getattr(entrante, "transition", CROSS)
+                if is_fx(tipo):
+                    # Mezcla píxel por píxel: la marca va encima de las dos
+                    # capas (al revertir, queda después de ellas). Cada una a
+                    # opacidad completa; el compositor las junta.
+                    capas.append((TransitionOp(
+                        tipo, valid_direction(tipo, getattr(entrante, "transition_dir", "")),
+                        avance), 1.0))
+                    capas.append((entrante, 1.0))
+                    capas.append((saliente, 1.0))
+                    if (self.covers(saliente, t, aspect_of)
+                            and self.covers(entrante, t, aspect_of)):
+                        break
+                    continue
+                color = DIP_COLORS.get(tipo)
                 if color is None:
                     capas.append((entrante, avance))
                     capas.append((saliente, 1.0 - avance))

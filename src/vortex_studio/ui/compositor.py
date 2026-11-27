@@ -83,6 +83,7 @@ class Layer(NamedTuple):
     fill: str | None = None       # color liso en vez de cuadro (fundido a color)
     framing: dict | None = None   # encuadre, recorte y ancla; ver `framing_of`
     adjust: object = None         # capa de ajuste: corrige lo ya pintado debajo
+    transition: object = None     # `TransitionOp`: mezcla las dos capas de antes
 
 
 def framing_of(transform) -> dict:
@@ -350,6 +351,8 @@ def draw_layers(painter: QPainter, target: QRectF, layers: list) -> None:
         framing = capa[6] if len(capa) > 6 else None
         if len(capa) > 7 and capa[7] is not None:
             continue        # la capa de ajuste la resuelve `compose`: ver ahí
+        if len(capa) > 8 and capa[8] is not None:
+            continue        # la transición también: ver `compose`
 
         if fill is not None:
             if alpha > 0:
@@ -768,6 +771,41 @@ def apply_adjustment(canvas: QImage, capa) -> None:
     painter.end()
 
 
+def _apply_transition(canvas: QImage, target: QRectF, tanda: list, capa) -> None:
+    """Resuelve una transición de mezcla píxel por píxel, en su lugar.
+
+    `tanda` termina con la que sale y la que entra; lo de antes es lo que
+    hay debajo de las dos (otras pistas). Cada una se pinta sobre una copia
+    de ese fondo y la transición mezcla las dos copias: así una transición en
+    V2 no tapa a V1 donde el clip no cubre.
+    """
+    from vortex_studio.ui.transition_fx import blend_images
+
+    if len(tanda) < 2:
+        # Falta una de las dos (no se pudo decodificar): se pinta lo que haya.
+        pintor = _painter(canvas)
+        draw_layers(pintor, target, tanda)
+        pintor.end()
+        return
+    base, par = tanda[:-2], tanda[-2:]
+    if base:
+        pintor = _painter(canvas)
+        draw_layers(pintor, target, base)
+        pintor.end()
+    copias = []
+    for una in par:
+        copia = canvas.copy()
+        pintor = _painter(copia)
+        draw_layers(pintor, target, [una])
+        pintor.end()
+        copias.append(copia)
+    op = capa[8]
+    resultado = blend_images(op.kind, op.direction, copias[0], copias[1], op.progress)
+    pintor = QPainter(canvas)
+    pintor.drawImage(0, 0, resultado)
+    pintor.end()
+
+
 def compose(width: int, height: int, layers: list,
             overlays: list[tuple[ImageOverlay, QImage]],
             titles: list[Title], t: float | None = None) -> QImage:
@@ -780,10 +818,16 @@ def compose(width: int, height: int, layers: list,
     target = QRectF(0, 0, width, height)
 
     # Las capas se pintan por tandas: cada capa de ajuste corta la tanda,
-    # corrige lo que ya está pintado y se sigue con lo de arriba.
+    # corrige lo que ya está pintado y se sigue con lo de arriba. Una
+    # transición se come las dos capas de antes (la que sale y la que entra).
     tanda: list = []
     for capa in list(layers) + [None]:
         es_ajuste = capa is not None and len(capa) > 7 and capa[7] is not None
+        es_transicion = capa is not None and len(capa) > 8 and capa[8] is not None
+        if es_transicion:
+            _apply_transition(canvas, target, tanda, capa)
+            tanda = []
+            continue
         if capa is not None and not es_ajuste:
             tanda.append(capa)
             continue
