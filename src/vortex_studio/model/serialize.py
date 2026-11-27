@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from vortex_studio.model import keyframes as kf
+from vortex_studio.model.audio_essential import EssentialSound
 from vortex_studio.model.audio_fx import AudioFx
 from vortex_studio.model.chroma import ChromaKey
 from vortex_studio.model.color import INPUT_SPACES, ColorAdjust
@@ -259,6 +260,7 @@ def item_from_dict(data: dict, base: Path | None = None) -> Any:
         color = _color(data.pop("color", None), base)
         chroma = data.pop("chroma", None)
         audio_fx = data.pop("audio_fx", None)
+        essential = data.pop("essential", None)
         if kind == "multicam":
             data["source"] = Path("")
             item = MulticamClip(**_fields(MulticamClip, data))
@@ -275,6 +277,8 @@ def item_from_dict(data: dict, base: Path | None = None) -> Any:
             item.chroma = ChromaKey(**_fields(ChromaKey, chroma))
         if isinstance(audio_fx, dict):
             item.audio_fx = AudioFx(**_fields(AudioFx, audio_fx))
+        if isinstance(essential, dict):
+            item.essential = EssentialSound(**_fields(EssentialSound, essential))
     elif kind == "imagen":
         data["source"] = _read_path(str(data.get("source") or ""), base)
         item = ImageOverlay(**_fields(ImageOverlay, data))
@@ -334,12 +338,15 @@ def sequence_to_dict(sequence: Sequence, base: Path | None = None) -> dict:
                 "solo": track.solo,
                 "role": track.role,
                 "target": track.target,
+                "volume_db": track.volume_db,
+                "pan": track.pan,
                 "clips": [item_to_dict(c, base) for c in track.clips],
             }
             for track in sequence.tracks
         ],
         "markers": [asdict(m) for m in sequence.markers],
         "duck_depth": sequence.duck_depth,
+        "master_db": sequence.master_db,
     }
 
 
@@ -379,12 +386,15 @@ def sequence_from_dict(data: dict, base: Path | None = None) -> Sequence:
             solo=bool(track.get("solo", False)),
             role=str(track.get("role", "Normal")),
             target=bool(track.get("target", True)),
+            volume_db=_number(track.get("volume_db"), 0.0, -120.0, 6.0),
+            pan=_number(track.get("pan"), 0.0, -1.0, 1.0),
         ))
     for pista in pistas:
         pista.clips.sort(key=lambda c: c.start)
     sequence.tracks = pistas
     sequence.markers = _markers(data.get("markers"))
     sequence.duck_depth = _number(data.get("duck_depth"), 12.0, 0.0, 60.0)
+    sequence.master_db = _number(data.get("master_db"), 0.0, -120.0, 6.0)
     return sequence
 
 

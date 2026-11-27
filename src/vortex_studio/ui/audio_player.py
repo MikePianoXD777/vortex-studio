@@ -22,6 +22,7 @@ from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
 
 from vortex_studio.media.audio import LAYOUT, RATE, silence
 from vortex_studio.media.mixer import AudioMixer
+from vortex_studio.media.strips import LevelTap
 
 CHUNK_MS = 120          # cuánto audio se adelanta en cada empujón
 REVERSE_CHUNK = 0.5     # de cuántos segundos son los trozos al tocar hacia atrás
@@ -42,6 +43,7 @@ class AudioPlayer(QObject):
         self._pending = b""
         self._volume = 1.0
         self._mix: AudioMixer | None = None
+        self._tap: LevelTap | None = None   # picos por pista, para el mezclador
         # Para el medidor: (muestra donde empieza la ventana, pico izq, pico der)
         # de lo que ya se mandó a la tarjeta, en orden.
         self._levels: deque = deque(maxlen=50 * 20)
@@ -90,7 +92,11 @@ class AudioPlayer(QObject):
             # Mezclador y no un solo `AudioRenderer`: si la voz y la música
             # están encimadas, al editar se tiene que oír lo mismo que va a
             # salir en el archivo final.
-            mezcla = AudioMixer(clips, rate=RATE, layout=LAYOUT, fmt="s16", **(options or {}))
+            # Los medidores por pista miden la mezcla en el orden en que se
+            # arma: hacia atrás los trozos van volteados y no cuadran.
+            self._tap = None if reverse else LevelTap(RATE)
+            mezcla = AudioMixer(clips, rate=RATE, layout=LAYOUT, fmt="s16", tap=self._tap,
+                                **(options or {}))
             cuadros = (_backwards(mezcla, desde, hasta) if reverse
                        else mezcla.stream(desde, hasta))
             if abs(rate - 1.0) > 1e-6:
@@ -123,6 +129,7 @@ class AudioPlayer(QObject):
         self._io = None
         self._frames = None
         self._mix = None
+        self._tap = None
         self._pending = b""
         self._levels.clear()
         self._queued = 0
@@ -174,6 +181,25 @@ class AudioPlayer(QObject):
             limitado = any(desde <= ahora and desde + largo > previo + 1
                            for desde, largo, _ in self._mix.reductions)
         return izquierdo, derecho, limitado
+
+    def track_levels(self) -> dict[int, tuple[float, float]]:
+        """Picos por pista (índice en la secuencia -> (izq, der)) de lo que suena ahora.
+
+        Ya con el fader y el paneo de la pista, como el medidor de una tira
+        de Premiere. Mismo criterio que `levels()`: lo más alto desde la
+        lectura anterior, para no perder golpes cortos.
+        """
+        if self._sink is None or self._tap is None:
+            return {}
+        return self._tap.poll(int(self.position() * RATE))
+
+    def update_strips(self, options: dict) -> None:
+        """Mueve fader, paneo y Master con la mezcla andando (se oye en ~1 s)."""
+        if self._mix is None:
+            return
+        self._mix.strips.clear()
+        self._mix.strips.update(options.get("strips") or {})
+        self._mix.master_db = float(options.get("master_db", 0.0))
 
     # --- alimentación -----------------------------------------------------
 

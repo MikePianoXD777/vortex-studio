@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from vortex_studio.model.blend import NORMAL, is_normal
+from vortex_studio.model.strips import Strip, db_to_gain
+from vortex_studio.model.audio_essential import DIALOGUE, EssentialSound
 from vortex_studio.model.audio_fx import DUCKED, NORMAL as ROLE_NORMAL, VOICE, AudioFx
 from vortex_studio.model.chroma import ChromaKey
 from vortex_studio.model.color import ColorAdjust
@@ -123,6 +125,8 @@ class Clip:
     anim: dict = field(default_factory=dict)
     chroma: ChromaKey = field(default_factory=ChromaKey)
     audio_fx: AudioFx = field(default_factory=AudioFx)
+    # «Audio esencial» (Diálogo, Música, Efectos, Ambiente). Ver `model/audio_essential.py`.
+    essential: EssentialSound = field(default_factory=EssentialSound)
     stabilize: int = 0       # fuerza de 0 (apagada) a 100. Ver `media/stabilize.py`
     interpolation: str = SAMPLE_NEAREST   # cuadros intermedios en cámara lenta
     # Identidad para fusionar dos copias del proyecto. Ver `model/merge.py`.
@@ -248,6 +252,10 @@ class Track:
     # Pista de destino (el V1/A1 resaltado de Premiere): ahí caen insertar y
     # sobrescribir, y sus cortes cuentan para Q, W, ↑ y ↓.
     target: bool = True
+    # La tira del mezclador de pistas (en audio): fader en dB (−60 o menos = −∞,
+    # hasta +6) y paneo de −1 (izquierda) a +1 (derecha).
+    volume_db: float = 0.0
+    pan: float = 0.0
 
     @property
     def duration(self) -> float:
@@ -300,6 +308,7 @@ class Sequence:
     tracks: list[Track] = field(default_factory=list)
     markers: list[Marker] = field(default_factory=list)
     duck_depth: float = 12.0      # cuántos dB baja la música cuando habla la voz
+    master_db: float = 0.0        # el fader Master del mezclador
     # Identidad estable: una secuencia anidada se refiere a otra por su id,
     # no por su nombre (que se puede cambiar) ni por su lugar en la lista.
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
@@ -374,8 +383,11 @@ class Sequence:
                 if hija is None or hija is self:
                     continue
                 for clip in hija.audio_clips(resolve, source_duration, _depth + 1):
+                    if track.muted:
+                        continue            # la pista que la contiene está silenciada
                     copia = _shifted_into(clip, anidada)
                     if copia is not None:
+                        copia._strip = _nested_strip(hija, clip, track)
                         propios.append(copia)
         return propios
 
@@ -483,7 +495,32 @@ class Sequence:
         pistas = self.audible_tracks()
         voces = {c.uid for t in pistas if t.role == VOICE for c in t.clips}
         agachados = {c.uid for t in pistas if t.role == DUCKED for c in t.clips}
-        return {"voices": voces, "ducked": agachados, "depth": self.duck_depth}
+        # El «Audio esencial» de cada clip suma a lo de la pista: un clip
+        # etiquetado Diálogo manda, y uno de Música con atenuación se agacha.
+        hondos = []
+        for t in pistas:
+            for c in t.clips:
+                es = getattr(c, "essential", None)
+                if es is None:
+                    continue
+                if es.active_tag == DIALOGUE:
+                    voces.add(c.uid)
+                elif es.wants_duck:
+                    agachados.add(c.uid)
+                    hondos.append(abs(es.duck_depth))
+        profundidad = max(hondos) if hondos else self.duck_depth
+        # Una tira por clip, según la pista de donde viene: el mezclador no
+        # trabaja por pista sino por carril (ver `media/mixer.py`).
+        franjas = {}
+        for t in pistas:
+            # Por identidad: `Track` es un dataclass con `==` por valor, y dos
+            # pistas vacías con el mismo nombre darían el índice de la primera.
+            llave = next(i for i, x in enumerate(self.tracks) if x is t)
+            franja = Strip(db_to_gain(t.volume_db), max(-1.0, min(1.0, t.pan)), llave)
+            for c in t.clips:
+                franjas[c.uid] = franja
+        return {"voices": voces, "ducked": agachados, "depth": profundidad,
+                "strips": franjas, "master_db": self.master_db}
 
     def track_of(self, item) -> Track | None:
         """La pista que tiene a ese elemento, comparando por identidad."""
@@ -759,6 +796,24 @@ def _material_after(clip, mitad: float, source_duration=None) -> float:
     return min(mitad, max(0.0, sobra) / velocidad)
 
 
+def _nested_strip(hija: "Sequence", clip, contenedora: "Track") -> Strip:
+    """La tira de una copia de la hija: la de su pista de adentro y la de la que contiene la anidada.
+
+    Las ganancias se multiplican; el paneo de adentro va primero y el de
+    afuera después (ver `Strip.extra`). Sin medidor (`key=-1`): las pistas de
+    una hija no son pistas de esta secuencia.
+    """
+    interna = getattr(clip, "_strip", None)      # ya combinada, si venía de otra anidada
+    if interna is None:
+        pista = next((t for t in hija.audible_tracks()
+                      if any(c.uid == clip.uid for c in t.clips)), None)
+        interna = (Strip(db_to_gain(pista.volume_db), max(-1.0, min(1.0, pista.pan)), -1)
+                   if pista is not None else Strip(key=-1))
+    pan_fuera = max(-1.0, min(1.0, contenedora.pan))
+    extra = interna.extra + ((pan_fuera,) if abs(pan_fuera) > 1e-6 else ())
+    return Strip(interna.gain * db_to_gain(contenedora.volume_db), interna.pan, -1, extra)
+
+
 def _shifted_into(clip, anidada: "NestedClip"):
     """Copia de un clip de la secuencia hija, puesta en el tiempo de la madre."""
     import copy as _copy
@@ -775,6 +830,9 @@ def _shifted_into(clip, anidada: "NestedClip"):
     if fin <= anidada.start + 1e-9 or inicio >= anidada.end - 1e-9:
         return None
     copia = _copy.copy(clip)
+    # Su propio uid: el mismo clip de la hija puede sonar desde dos anidadas, y
+    # el mapa de tiras es por uid.
+    copia.uid = f"{clip.uid}@{anidada.uid}"
     copia.speed = max(0.0, getattr(clip, "speed", 1.0)) * velocidad
     if inicio < anidada.start:
         recorte = anidada.start - inicio
