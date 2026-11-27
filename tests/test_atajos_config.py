@@ -67,7 +67,8 @@ def test_los_de_fabrica_no_tienen_problemas(qapp):
 
 def test_los_de_fabrica_se_entienden_todos(qapp):
     for clave, (_, tecla) in DEFAULTS.items():
-        assert normalize(tecla), f"{clave}: no se entiende «{tecla}»"
+        # Vacío vale: en la distribución de Premiere hay acciones sin tecla.
+        assert normalize(tecla) is not None, f"{clave}: no se entiende «{tecla}»"
 
 
 def test_una_secuencia_de_dos_teclas_no_se_acepta(qapp):

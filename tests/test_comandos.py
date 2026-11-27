@@ -171,30 +171,30 @@ def test_eliminar_con_ripple_no_toca_otras_pistas():
 
 # --- desde la ventana: S --------------------------------------------------
 
-def test_s_divide_en_el_playhead(ventana, media):
+def test_agregar_edicion_divide_en_el_playhead(ventana, media):
     ventana._place_video(media["mudo"])
     clip = ventana.sequence.video_tracks()[-1].clips[0]
     ventana.timeline.select(clip)
     ventana._seek(2.0)
 
-    accion = ventana._actions["editar.dividir"]
-    assert accion.shortcut().toString() == "S"
+    accion = ventana._actions["editar.cortar"]
+    assert accion.shortcut().toString() == "Ctrl+K"          # como en Premiere
     accion.trigger()
     assert len(ventana.sequence.video_tracks()[-1].clips) == 2
 
 
-def test_s_sin_seleccion_divide_todo_lo_que_cruza(ventana, media):
+def test_ctrl_shift_k_divide_todo_lo_que_cruza(ventana, media):
     ventana._place_video(media["sonoro"])
     ventana.timeline.select(None)
     ventana._seek(3.0)
     ventana._actions["editar.dividir"].trigger()
     assert len(ventana.sequence.video_tracks()[-1].clips) == 2
     assert len(ventana.sequence.audio_tracks()[0].clips) == 2
-    assert ventana.history.undo_label == "Cortar"
+    assert ventana.history.undo_label == "Agregar edición a todas las pistas"
 
 
-def test_s_se_apaga_al_escribir(ventana):
-    accion = ventana._actions["editar.dividir"]
+def test_c_se_apaga_al_escribir(ventana):
+    accion = ventana._actions["herramienta.navaja"]
     ventana._focus_changed(None, ventana.text_panel._text)
     assert not accion.isEnabled()
 

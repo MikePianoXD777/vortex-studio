@@ -88,6 +88,8 @@ from vortex_studio.model.autosave import (
 from vortex_studio.model.history import History
 from vortex_studio.model.serialize import EXTENSION, load_project, save_project
 from vortex_studio.ui.audio_player import AudioPlayer
+from vortex_studio.ui.premiere_edit import PremiereEditMixin
+from vortex_studio.ui.source_monitor import SourceMonitor
 from vortex_studio.ui.compositor import Layer, clear_mask_cache, compose
 from vortex_studio.ui.dialogs import MarkerDialog, PasteAttributesDialog
 from vortex_studio.ui.imagenes import load_image
@@ -136,9 +138,16 @@ from vortex_studio.ui.render_queue import (
 from vortex_studio.ui.settings import load_settings, save_settings
 from vortex_studio.ui.timeline import (
     HEADER_WIDTH,
+    TOOL_HAND,
     TOOL_RAZOR,
+    TOOL_RIPPLE,
+    TOOL_ROLL,
     TOOL_SELECT,
+    TOOL_SLIDE,
     TOOL_SLIP,
+    TOOL_STRETCH,
+    TOOL_TRACK_FWD,
+    TOOL_ZOOM,
     TimelineScrollBar,
     TimelineWidget,
 )
@@ -178,6 +187,7 @@ TRACK_FLAG_LABELS = {
     ("locked", True): "Bloquear {}", ("locked", False): "Desbloquear {}",
     ("muted", True): "Silenciar {}", ("muted", False): "Quitar silencio a {}",
     ("solo", True): "Solo en {}", ("solo", False): "Quitar solo a {}",
+    ("target", True): "{} como pista de destino", ("target", False): "{} deja de ser destino",
 }
 
 
@@ -216,7 +226,7 @@ DEFAULT_TITLE_SECONDS = 3.0
 DEFAULT_IMAGE_SECONDS = 4.0
 
 
-class MainWindow(QMainWindow):
+class MainWindow(PremiereEditMixin, QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.project = Project()
@@ -275,6 +285,7 @@ class MainWindow(QMainWindow):
 
         self._playing = False
         self._speed = 1.0
+        self._direction = 1     # J/K/L: 1 hacia adelante, -1 hacia atrás
         self._loop = False
         self._fullscreen = False
 
@@ -413,9 +424,23 @@ class MainWindow(QMainWindow):
         linea.body.addLayout(barra)
         self._timeline_card = linea
 
+        # El monitor de origen va a la izquierda del de programa, como en
+        # Premiere. Arranca escondido: aparece al abrir algo en él.
+        self.source_monitor = SourceMonitor(self._media_info, AudioPlayer(self))
+        self.source_monitor.insert_requested.connect(self.insert_from_source)
+        self.source_monitor.overwrite_requested.connect(self.overwrite_from_source)
+        self.source_monitor.hide()
+        self._monitors = QSplitter(Qt.Horizontal)
+        self._monitors.setHandleWidth(8)
+        self._monitors.addWidget(self.source_monitor)
+        self._monitors.addWidget(monitor)
+        self._monitors.setStretchFactor(0, 1)
+        self._monitors.setStretchFactor(1, 1)
+        self._monitors.setChildrenCollapsible(False)
+
         splitter = QSplitter(Qt.Vertical)
         splitter.setHandleWidth(8)
-        splitter.addWidget(monitor)
+        splitter.addWidget(self._monitors)
         splitter.addWidget(linea)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
@@ -483,8 +508,10 @@ class MainWindow(QMainWindow):
         self._undo_action = self._action(editar, "&Deshacer", "editar.deshacer", self.undo)
         self._redo_action = self._action(editar, "&Rehacer", "editar.rehacer", self.redo)
         editar.addSeparator()
-        self._action(editar, "&Cortar en el playhead", "editar.cortar", self.cut_at_playhead)
-        self._action(editar, "Di&vidir en el playhead", "editar.dividir", self.cut_at_playhead)
+        self._action(editar, "Agregar &edición (cortar en el playhead)", "editar.cortar",
+                     self.cut_at_playhead)
+        self._action(editar, "Agregar edición a &todas las pistas", "editar.dividir",
+                     self.cut_all_tracks)
         self._action(editar, "&Duplicar", "editar.duplicar", self.duplicate_selected)
         self._action(editar, "&Eliminar", "editar.eliminar", self.delete_selected)
         self._action(editar, "Eliminar y &cerrar hueco", "editar.eliminar_hueco",
@@ -498,13 +525,50 @@ class MainWindow(QMainWindow):
                      self.paste_attributes)
         editar.addSeparator()
         self._action(editar, "En&lazar o desenlazar", "editar.enlazar", self.toggle_link)
+        self._action(editar, "Seleccionar t&odo", "editar.seleccionar_todo", self.select_all)
+        self._action(editar, "Anular la selección", "editar.deseleccionar", self.deselect_all)
+        editar.addSeparator()
+        # Las ediciones de Premiere que mueven lo demás. Ver `model/trims.py`.
+        premiere = editar.addMenu("Edición &Premiere")
+        self._action(premiere, "Recortar con rizo el corte anterior hasta el playhead",
+                     "editar.recortar_previo", lambda: self.ripple_to_playhead("previo"))
+        self._action(premiere, "Recortar con rizo el corte siguiente hasta el playhead",
+                     "editar.recortar_siguiente", lambda: self.ripple_to_playhead("siguiente"))
+        self._action(premiere, "Extender la edición hasta el playhead", "editar.extender",
+                     self.extend_edit)
+        premiere.addSeparator()
+        self._action(premiere, "Insertar desde el monitor de origen", "editar.insertar",
+                     self.insert_from_source)
+        self._action(premiere, "Sobrescribir desde el monitor de origen", "editar.sobrescribir",
+                     self.overwrite_from_source)
+        self._action(premiere, "Pegar e insertar", "editar.pegar_insertar", self.paste_insert)
+        premiere.addSeparator()
+        self._action(premiere, "Elevar (deja el hueco)", "editar.elevar", self.lift)
+        self._action(premiere, "Extraer (cierra el hueco)", "editar.extraer", self.extract)
+        premiere.addSeparator()
+        self._action(premiere, "Coincidir fotograma", "editar.coincidir", self.match_frame)
+        self._action(premiere, "Coincidir fotograma inverso", "editar.coincidir_inverso",
+                     self.reverse_match_frame)
+        premiere.addSeparator()
+        self._action(premiere, "Mover el clip un cuadro a la izquierda", "editar.empujar_atras",
+                     lambda: self.nudge(-1))
+        self._action(premiere, "Mover el clip un cuadro a la derecha", "editar.empujar_adelante",
+                     lambda: self.nudge(1))
         editar.addSeparator()
 
         herramientas = QActionGroup(self)
         self._tool_actions = {}
-        for label, clave, tool in (("Selección", "herramienta.seleccion", TOOL_SELECT),
-                                   ("Navaja", "herramienta.navaja", TOOL_RAZOR),
-                                   ("Deslizar (slip)", "herramienta.slip", TOOL_SLIP)):
+        for label, clave, tool in (
+                ("Selección", "herramienta.seleccion", TOOL_SELECT),
+                ("Selección de pista hacia adelante", "herramienta.adelante", TOOL_TRACK_FWD),
+                ("Edición de rizo (ripple)", "herramienta.ripple", TOOL_RIPPLE),
+                ("Edición rodante (rolling)", "herramienta.rolling", TOOL_ROLL),
+                ("Ajuste de velocidad", "herramienta.velocidad", TOOL_STRETCH),
+                ("Cuchilla", "herramienta.navaja", TOOL_RAZOR),
+                ("Desplazar (slip)", "herramienta.slip", TOOL_SLIP),
+                ("Deslizar (slide)", "herramienta.slide", TOOL_SLIDE),
+                ("Mano", "herramienta.mano", TOOL_HAND),
+                ("Zoom", "herramienta.zoom", TOOL_ZOOM)):
             action = self._action(editar, f"Herramienta: {label}", clave,
                                   lambda _=False, t=tool: self.set_tool(t))
             action.setCheckable(True)
@@ -567,7 +631,13 @@ class MainWindow(QMainWindow):
         self._action(analisis, "Poner un marcador en cada escena", None,
                      lambda: self.detect_scenes(split=False))
         clip_menu.addSeparator()
-        self._action(clip_menu, "&Transición cruzada (1 s)", "clip.transicion",
+        self._action(clip_menu, "&Transición de video por defecto", "clip.transicion",
+                     lambda: self.default_transition("video"))
+        self._action(clip_menu, "Transición de audio por defecto", "clip.transicion_audio",
+                     lambda: self.default_transition("audio"))
+        self._action(clip_menu, "Transiciones por defecto (video y audio)", "clip.transiciones",
+                     lambda: self.default_transition("ambas"))
+        self._action(clip_menu, "Transición cruzada (1 s)", None,
                      lambda: self.set_dissolve(1.0, CROSS))
         self._action(clip_menu, "Fundido a &negro (1 s)", "clip.fundido_negro",
                      lambda: self.set_dissolve(1.0, DIP_BLACK))
@@ -576,6 +646,9 @@ class MainWindow(QMainWindow):
         self._action(clip_menu, "Quitar &transición", None, lambda: self.set_dissolve(0.0))
         clip_menu.addSeparator()
         self._action(clip_menu, "&Congelar cuadro", "clip.congelar", self.freeze_frame)
+        self._action(clip_menu, "&Velocidad/duración…", "clip.velocidad",
+                     self.speed_duration_dialog)
+        self._action(clip_menu, "&Ganancia de audio…", "clip.ganancia", self.audio_gain)
         clip_menu.addSeparator()
         self._action(clip_menu, "Poner &keyframe de todo", "clip.keyframe",
                      self.key_all_transform)
@@ -610,12 +683,20 @@ class MainWindow(QMainWindow):
         self._action(insertar, "Capa de &ajuste", None, lambda: self.add_adjustment_layer())
 
         reproducir = self.menuBar().addMenu("&Reproducción")
-        self._action(reproducir, "Reproducir / pausar", "reproducir.play", self.toggle_play)
+        self._action(reproducir, "Reproducir / detener", "reproducir.play", self.toggle_play)
         reproducir.addSeparator()
-        self._action(reproducir, "Más lento", "reproducir.lento", lambda: self._shift_speed(-1))
-        self._action(reproducir, "Velocidad normal", "reproducir.normal",
-                     lambda: self.set_speed(1.0))
-        self._action(reproducir, "Más rápido", "reproducir.rapido", lambda: self._shift_speed(1))
+        # J/K/L de Premiere. Ver `PremiereEditMixin.shuttle`.
+        self._action(reproducir, "Hacia atrás (J, otra vez: más rápido)", "reproducir.lento",
+                     lambda: self.shuttle(-1))
+        self._action(reproducir, "Detener (K)", "reproducir.normal", self.shuttle_stop)
+        self._action(reproducir, "Hacia adelante (L, otra vez: más rápido)", "reproducir.rapido",
+                     lambda: self.shuttle(1))
+        self._action(reproducir, "Hacia atrás en cámara lenta", "reproducir.lento_atras",
+                     lambda: self.shuttle_slow(-1))
+        self._action(reproducir, "Hacia adelante en cámara lenta", "reproducir.lento_adelante",
+                     lambda: self.shuttle_slow(1))
+        self._action(reproducir, "De la entrada a la salida", "reproducir.entrada_salida",
+                     self.play_in_to_out)
         reproducir.addSeparator()
         self._loop_action = self._action(reproducir, "Repetir", "reproducir.repetir",
                                          self.toggle_loop)
@@ -627,12 +708,20 @@ class MainWindow(QMainWindow):
         # cambiar, aparecen en el menú, y se apagan solas al escribir.
         navegar = reproducir.addMenu("&Navegar")
         for texto, clave, slot in (
-            ("Cuadro anterior", "navegar.cuadro_atras", lambda: self._step(-1)),
-            ("Cuadro siguiente", "navegar.cuadro_adelante", lambda: self._step(1)),
+            ("Cuadro anterior", "navegar.cuadro_atras", lambda: self.step_frames(-1)),
+            ("Cuadro siguiente", "navegar.cuadro_adelante", lambda: self.step_frames(1)),
+            ("Cinco cuadros atrás", "navegar.cinco_atras", lambda: self.step_frames(-5)),
+            ("Cinco cuadros adelante", "navegar.cinco_adelante", lambda: self.step_frames(5)),
             ("Un segundo atrás", "navegar.segundo_atras", lambda: self._skip(-1.0)),
             ("Un segundo adelante", "navegar.segundo_adelante", lambda: self._skip(1.0)),
             ("Diez segundos atrás", "navegar.diez_atras", lambda: self._skip(-10.0)),
             ("Diez segundos adelante", "navegar.diez_adelante", lambda: self._skip(10.0)),
+            ("Ir al corte anterior", "navegar.corte_anterior", lambda: self.go_to_edit(-1)),
+            ("Ir al corte siguiente", "navegar.corte_siguiente", lambda: self.go_to_edit(1)),
+            ("Ir al corte anterior (todas las pistas)", "navegar.corte_anterior_todas",
+             lambda: self.go_to_edit(-1, all_tracks=True)),
+            ("Ir al corte siguiente (todas las pistas)", "navegar.corte_siguiente_todas",
+             lambda: self.go_to_edit(1, all_tracks=True)),
             ("Ir al inicio", "navegar.inicio", lambda: self._scrubbed(0.0)),
             ("Ir al final", "navegar.final", lambda: self._scrubbed(self.sequence.duration)),
         ):
@@ -641,6 +730,10 @@ class MainWindow(QMainWindow):
         marcar = self.menuBar().addMenu("&Marcar")
         self._action(marcar, "Marcar &entrada", "marcar.entrada", self.mark_in)
         self._action(marcar, "Marcar &salida", "marcar.salida", self.mark_out)
+        self._action(marcar, "Marcar el c&lip", "marcar.clip", self.mark_clip)
+        self._action(marcar, "Marcar la selec&ción", "marcar.seleccion", self.mark_selection)
+        self._action(marcar, "Quitar la entrada", "marcar.quitar_entrada", self.clear_in)
+        self._action(marcar, "Quitar la salida", "marcar.quitar_salida", self.clear_out)
         self._action(marcar, "&Quitar marcas", "marcar.quitar", self.clear_marks)
         marcar.addSeparator()
         self._action(marcar, "Poner &marcador", "marcar.marcador", self.add_marker)
@@ -694,6 +787,7 @@ class MainWindow(QMainWindow):
 
         ver = self.menuBar().addMenu("&Ver")
         self._action(ver, "Pantalla &completa", "ver.pantalla_completa", self.toggle_fullscreen)
+        self._snap_action = self._action(ver, "A&justar (imán)", "ver.iman", self.toggle_snapping)
         self._action(ver, "&Ajustar timeline", "ver.ajustar", self._fit_zoom)
         self._action(ver, "A&cercar el timeline", "ver.acercar", self.timeline.zoom_in)
         self._action(ver, "A&lejar el timeline", "ver.alejar", self.timeline.zoom_out)
@@ -704,6 +798,7 @@ class MainWindow(QMainWindow):
         self._proxy_action.setChecked(self.use_proxies)
         self._action(ver, "&Crear proxies de los videos", None, lambda: self.create_proxies())
         ver.addSeparator()
+        self._action(ver, "Monitor de &origen", None, self.toggle_source_monitor)
         ver.addAction(self.panel.toggleViewAction())
         ver.addAction(self.media_bin.toggleViewAction())
         ver.addAction(self.queue_panel.toggleViewAction())
@@ -713,6 +808,18 @@ class MainWindow(QMainWindow):
         self._classify_actions()
         self._update_history_actions()
         QApplication.instance().focusChanged.connect(self._focus_changed)
+
+    def toggle_source_monitor(self, mostrar=None) -> None:
+        """Ver → Monitor de origen: el panel a la izquierda del programa."""
+        if not isinstance(mostrar, bool) or mostrar is None:
+            mostrar = not self.source_monitor.isVisible()
+        self.source_monitor.setVisible(mostrar)
+        if not mostrar:
+            self.source_monitor.pause()
+            self.source_monitor.set_active(False)
+        else:
+            ancho = max(self._monitors.width(), 2)
+            self._monitors.setSizes([ancho // 2, ancho - ancho // 2])
 
     def _action(self, menu, text: str, shortcut, slot) -> QAction:
         """Crea una acción del menú. `shortcut` es la clave del mapa de atajos.
@@ -747,6 +854,13 @@ class MainWindow(QMainWindow):
         En un deslizador solo los de navegación: las flechas mueven el
         deslizador, pero `Espacio` tiene que seguir reproduciendo.
         """
+        # El panel activo, como en Premiere: el clic en el monitor de origen
+        # lo vuelve dueño de I, O, J, K, L; el clic en otro lado se lo quita.
+        monitor = getattr(self, "source_monitor", None)
+        if monitor is not None and new is not None:
+            dentro = new is monitor or monitor.isAncestorOf(new)
+            if dentro or not isinstance(new, TYPING_WIDGETS):
+                monitor.set_active(dentro)
         typing = isinstance(new, TYPING_WIDGETS)
         slider = isinstance(new, QAbstractSlider)
         for action in self._plain_actions:
@@ -805,6 +919,7 @@ class MainWindow(QMainWindow):
         self.media_bin.import_requested.connect(lambda: self.import_to_bin())
         self.media_bin.insert_requested.connect(
             lambda path: self.place_media(path, at=self.timeline.playhead))
+        self.media_bin.open_requested.connect(self.open_in_source)
         self.media_bin.title_requested.connect(lambda posicion: self.add_title(posicion))
         self.media_bin.subtitles_requested.connect(lambda: self.import_subtitles())
         self.render_queue.finished.connect(self._render_finished)
@@ -2340,6 +2455,15 @@ class MainWindow(QMainWindow):
         La lógica vive en `model/commands.py`, donde se prueba sin ventana;
         ahí está por qué cada mitad se lleva solo lo que le toca.
         """
+        if item is None:
+            # Cuchilla con Mayús: todas las pistas, como en Premiere.
+            todos = [c for track in self.sequence.tracks for c in track.items_at(t)]
+            comando = Split(items=todos, time=t, name="Cortar todas las pistas", with_links=False)
+            if not comando.apply(self.sequence):
+                return False
+            if commit:
+                self._commit("Cortar todas las pistas")
+            return True
         comando = Split(items=[item], time=t, name="Cortar")
         if not comando.apply(self.sequence):
             return False
@@ -3003,6 +3127,43 @@ class MainWindow(QMainWindow):
             return
         self._select_many(comando.created)
         self._fit_zoom()
+        self._scrubbed(max(c.end for c in comando.created))
+
+    def paste_insert(self) -> None:
+        """Ctrl+Shift+V: pega en el playhead empujando lo de después (sync lock)."""
+        if not self._clipboard:
+            self.statusBar().showMessage("No hay nada copiado.", 3000)
+            return
+        t = self.timeline.playhead
+        largo = max((float(e.get("offset", 0.0)) + float((e.get("data") or {}).get("duration") or 0.0)
+                     for e in self._clipboard), default=0.0)
+        if largo <= 0:
+            self.paste()
+            return
+        from vortex_studio.model import trims
+        from vortex_studio.model.commands import head_state, restore_head
+        # Si al final no cabe, todo vuelve como estaba: las listas de cada
+        # pista (los cortes agregan clips) y los tiempos de cada clip.
+        listas = [(track, list(track.clips)) for track in self.sequence.tracks]
+        estados = [(c, head_state(c)) for track in self.sequence.tracks for c in track.clips]
+        for track in trims.targeted(self.sequence) or self.sequence.tracks:
+            if track.locked:
+                continue
+            for item in list(track.items_at(t)):
+                if item.start < t - 1e-6:
+                    Split(items=[item], time=t, name="Cortar", with_links=False).apply(self.sequence)
+        trims.shift_after(self.sequence, t - 1e-6, largo)
+        comando = Paste(entries=self._clipboard, time=t)
+        if not comando.apply(self.sequence):
+            for track, lista in listas:
+                track.clips = lista
+            for clip, estado in estados:
+                restore_head(clip, estado)
+            self.statusBar().showMessage("No hay una pista libre donde pegarlo.", 4000)
+            self._refresh()
+            return
+        self._commit("Pegar e insertar")
+        self._select_many(comando.created)
         self._scrubbed(max(c.end for c in comando.created))
 
     def clipboard_source(self):
@@ -3870,6 +4031,9 @@ class MainWindow(QMainWindow):
     # --- marcas de entrada y salida ---------------------------------------
 
     def mark_in(self) -> None:
+        if self._source_active():
+            self.source_monitor.set_in()
+            return
         t = self.timeline.playhead
         if self.timeline.mark_out is not None and t >= self.timeline.mark_out:
             self.timeline.mark_out = None
@@ -3878,6 +4042,9 @@ class MainWindow(QMainWindow):
         self._update_status()
 
     def mark_out(self) -> None:
+        if self._source_active():
+            self.source_monitor.set_out()
+            return
         t = self.timeline.playhead
         if self.timeline.mark_in is not None and t <= self.timeline.mark_in:
             self.timeline.mark_in = None
@@ -3886,6 +4053,9 @@ class MainWindow(QMainWindow):
         self._update_status()
 
     def clear_marks(self) -> None:
+        if self._source_active():
+            self.source_monitor.clear_marks()
+            return
         self.timeline.mark_in = self.timeline.mark_out = None
         self.timeline.update()
         self._update_status()
@@ -3896,6 +4066,11 @@ class MainWindow(QMainWindow):
         # Desde el menú, `triggered` manda `checked` (un bool) como primer
         # argumento: el marcador quedaba llamado False y su diálogo tronaba.
         name = name if isinstance(name, str) else ""
+        # M otra vez sobre un marcador lo abre para editarlo, como en Premiere.
+        existente = self.sequence.marker_near(self.timeline.playhead)
+        if existente is not None and not name:
+            self.edit_marker(existente)
+            return
         self.sequence.add_marker(self.timeline.playhead, name)
         self._commit("Poner marcador")
 
@@ -3933,28 +4108,41 @@ class MainWindow(QMainWindow):
     # --- reproducción -----------------------------------------------------
 
     def toggle_play(self) -> None:
-        self._pause() if self._playing else self._play()
+        if self._source_active():
+            self.source_monitor.toggle_play()
+            return
+        if self._playing:
+            self._pause()
+            return
+        self._direction = 1         # la barra espaciadora siempre va hacia adelante
+        self._play()
 
     def _play(self) -> None:
         if self.sequence.duration <= 0:
             return
 
         start, end = self._range()
-        if self.timeline.playhead >= end - 1e-6:
+        atras = self._direction < 0
+        if not atras and self.timeline.playhead >= end - 1e-6:
             self._seek(start)
+        if atras and self.timeline.playhead <= start + 1e-6:
+            return
 
         self._playing = True
         self._origin = self.timeline.playhead
         self._elapsed.start()
         self.timeline.reset_follow()
 
-        # El audio solo acompaña a velocidad normal. A otras velocidades se
-        # oiría con el tono cambiado, que es peor que no oírlo.
-        self._audio_on = (
-            self._speed == 1.0
-            and self.audio.start(self._audio_clips(), self._origin, end,
-                                 self.sequence.audio_mix_options())
-        )
+        # El audio acompaña a todas las velocidades, como en Premiere: más
+        # rápido o más lento sin cambiar el tono, y al revés hacia atrás.
+        if atras:
+            self._audio_on = self.audio.start(self._audio_clips(), start, self._origin,
+                                              self.sequence.audio_mix_options(),
+                                              rate=self._speed, reverse=True)
+        else:
+            self._audio_on = self.audio.start(self._audio_clips(), self._origin, end,
+                                              self.sequence.audio_mix_options(),
+                                              rate=self._speed)
 
         self._clock.start(self._interval())
         self.transport.set_playing(True)
@@ -3984,10 +4172,14 @@ class MainWindow(QMainWindow):
         # Con sonido, la referencia es lo que ya salió por la tarjeta; sin
         # él, el reloj de la interfaz.
         if self._audio_on:
-            t = self._origin + self.audio.position()
+            t = self._origin + self._direction * self.audio.position()
         else:
-            t = self._origin + (self._elapsed.elapsed() / 1000.0) * self._speed
+            t = self._origin + self._direction * (self._elapsed.elapsed() / 1000.0) * self._speed
 
+        if self._direction < 0 and t <= start:
+            self._pause()
+            self._seek(start)
+            return
         if t >= end:
             if self._loop:
                 self._origin = start
@@ -4015,10 +4207,15 @@ class MainWindow(QMainWindow):
         self._origin = self.timeline.playhead
         self._elapsed.restart()
 
+        cambio = abs(speed - self._speed) > 1e-9
         self._speed = speed
         self.transport.set_speed(speed)
         if self._playing:
             self._clock.start(self._interval())
+            if cambio and self._audio_on:
+                # El sonido se armó para la velocidad de antes: se rearma.
+                self._pause()
+                self._play()
 
     def _shift_speed(self, direction: int) -> None:
         index = SPEEDS.index(self._speed) if self._speed in SPEEDS else SPEEDS.index(1.0)
@@ -4112,6 +4309,7 @@ class MainWindow(QMainWindow):
         self._clock.stop()
         self._autosave_timer.stop()
         self.audio.stop()
+        self.source_monitor.close_server()
         if self._fullscreen:
             self.preview.close()
         # Cierre normal: el usuario ya decidió guardar o descartar, así que

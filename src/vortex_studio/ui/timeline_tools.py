@@ -12,12 +12,35 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QLabel, QToolButton, QWidget
 
 from vortex_studio.ui import theme
-from vortex_studio.ui.timeline import TOOL_RAZOR, TOOL_SELECT, TOOL_SLIP
+from vortex_studio.ui.timeline import (
+    TOOL_HAND,
+    TOOL_RAZOR,
+    TOOL_RIPPLE,
+    TOOL_ROLL,
+    TOOL_SELECT,
+    TOOL_SLIDE,
+    TOOL_SLIP,
+    TOOL_STRETCH,
+    TOOL_TRACK_FWD,
+    TOOL_ZOOM,
+)
 from vortex_studio.ui.widgets import make_icon
 
+# La barra de herramientas de Premiere, en su orden y con sus teclas. Solo
+# ícono, como allá: con texto no caben, y quien viene de Premiere las conoce
+# por la figura. El nombre y la tecla van en la ayuda al pasar el mouse.
 TOOLS = (
-    (TOOL_SELECT, "Selección", "seleccion", "Seleccionar y mover  ·  V"),
-    (TOOL_RAZOR, "Cortar", "navaja", "Navaja: el clic corta el clip ahí  ·  C"),
+    (TOOL_SELECT, "seleccion", "Selección: seleccionar, mover y recortar  ·  V"),
+    (TOOL_TRACK_FWD, "adelante",
+     "Selección de pista hacia adelante: todo lo que sigue  ·  A  (Mayús+clic: solo esa pista)"),
+    (TOOL_RIPPLE, "ripple", "Edición de rizo (ripple): recorta y recorre lo de después  ·  B"),
+    (TOOL_ROLL, "rolling", "Edición rodante (rolling): mueve el corte entre dos clips  ·  N"),
+    (TOOL_STRETCH, "velocidad", "Ajuste de velocidad: estira el clip cambiando su velocidad  ·  R"),
+    (TOOL_RAZOR, "navaja", "Cuchilla: el clic corta el clip ahí (Mayús: todas las pistas)  ·  C"),
+    (TOOL_SLIP, "deslizar", "Desplazar (slip): mueve el contenido sin mover el clip  ·  Y"),
+    (TOOL_SLIDE, "slide", "Deslizar (slide): mueve el clip entre sus vecinos  ·  U"),
+    (TOOL_HAND, "mano", "Mano: arrastra para recorrer el timeline  ·  H"),
+    (TOOL_ZOOM, "zoom", "Zoom: clic acerca, Alt+clic aleja  ·  Z"),
 )
 
 
@@ -42,16 +65,14 @@ class TimelineTools(QWidget):
         layout.setContentsMargins(0, 0, 0, 6)
         layout.setSpacing(2)
 
-        for tool, texto, icono, tip in TOOLS:
-            layout.addWidget(self._tool(tool, texto, icono, tip))
+        for tool, icono, tip in TOOLS:
+            layout.addWidget(self._tool(tool, icono, tip))
 
+        layout.addSpacing(6)
         self.split_button = self._pill("Dividir", "dividir",
-                                       "Dividir lo seleccionado en el playhead  ·  S")
+                                       "Agregar edición: corta lo seleccionado en el playhead  ·  Ctrl+K")
         self.split_button.clicked.connect(self.split_requested.emit)
         layout.addWidget(self.split_button)
-
-        layout.addWidget(self._tool(TOOL_SLIP, "Deslizar", "deslizar",
-                                    "Deslizar (slip): mueve el contenido sin mover el clip  ·  Y"))
 
         separador = QWidget()
         separador.setFixedSize(1, 16)
@@ -60,7 +81,7 @@ class TimelineTools(QWidget):
         layout.addWidget(separador)
         layout.addSpacing(6)
 
-        self.snap_button = self._pill("Imán", "iman", "Imán: pegar a cortes, marcas y playhead")
+        self.snap_button = self._pill("Imán", "iman", "Ajustar (imán): pegar a cortes, marcas y playhead  ·  S")
         self.snap_button.setCheckable(True)
         self.snap_button.setChecked(True)
         self.snap_button.toggled.connect(self.snap_toggled.emit)
@@ -113,8 +134,8 @@ class TimelineTools(QWidget):
         boton.setStyleSheet("QToolButton { padding: 5px 7px; }")
         return boton
 
-    def _tool(self, tool: str, texto: str, icono: str, tip: str) -> QToolButton:
-        boton = self._pill(texto, icono, tip)
+    def _tool(self, tool: str, icono: str, tip: str) -> QToolButton:
+        boton = self._icon_pill(icono, tip)
         boton.setCheckable(True)
         self._group.addButton(boton, len(self.tool_buttons))
         self.tool_buttons[tool] = boton
@@ -127,6 +148,13 @@ class TimelineTools(QWidget):
         boton = self.tool_buttons.get(tool)
         if boton is not None and not boton.isChecked():
             boton.setChecked(True)
+
+    def set_snapping(self, encendido: bool) -> None:
+        """Lo cambió la tecla S: la píldora sigue al estado sin volver a avisar."""
+        if self.snap_button.isChecked() != encendido:
+            self.snap_button.blockSignals(True)
+            self.snap_button.setChecked(encendido)
+            self.snap_button.blockSignals(False)
 
     def set_count(self, piezas: int) -> None:
         self.count.setText(f"{piezas} elemento{'s' if piezas != 1 else ''}")

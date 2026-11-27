@@ -59,6 +59,16 @@ MARQUEE_EDGE = QColor("#5f9bd8")
 TOOL_SELECT = "seleccion"
 TOOL_RAZOR = "navaja"
 TOOL_SLIP = "deslizar"
+# Las de Premiere (ver `model/trims.py`).
+TOOL_TRACK_FWD = "adelante"     # A
+TOOL_RIPPLE = "ripple"          # B
+TOOL_ROLL = "rolling"           # N
+TOOL_STRETCH = "velocidad"      # R
+TOOL_SLIDE = "slide"            # U
+TOOL_HAND = "mano"              # H
+TOOL_ZOOM = "zoom"              # Z
+EDGE_TOOLS = (TOOL_RIPPLE, TOOL_ROLL, TOOL_STRETCH)
+TARGET_ON = QColor("#3d6fa8")   # el V1/A1 resaltado de una pista de destino
 
 # Colores del diseño de la beta: fondo de tarjeta, pistas apenas marcadas y
 # clips oscuros con borde y letra del mismo tono, uno por clase de cosa.
@@ -650,6 +660,11 @@ class TimelineWidget(QWidget):
             x += BUTTON + 3
         return salida
 
+    def target_rect(self, index: int) -> QRectF:
+        """La píldora del nombre de la pista: clic = pista de destino o no."""
+        y = self._track_top(index) + (TRACK_HEIGHT - 18) / 2
+        return QRectF(8, y, 30, 18)
+
     def _draw_header(self, painter: QPainter, index: int, track, y: float) -> None:
         """Cabecera mínima: el nombre con su puntito y los botones sin caja.
 
@@ -658,13 +673,17 @@ class TimelineWidget(QWidget):
         silencio o en solo), que es lo único que hay que notar de un vistazo.
         """
         painter.setFont(_mono(10))
-        painter.setPen(DIM_TEXT if track.enabled else QColor(theme.APAGADO))
-        painter.drawText(QRectF(12, y, 30, TRACK_HEIGHT),
-                         Qt.AlignLeft | Qt.AlignVCenter, track.name)
-        ancho = painter.fontMetrics().horizontalAdvance(track.name)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(theme.APAGADO))
-        painter.drawEllipse(QPointF(12 + ancho + 8, y + TRACK_HEIGHT / 2), 1.7, 1.7)
+        # El nombre es también el interruptor de pista de destino, como el
+        # V1/A1 de Premiere: resaltado = ahí caen insertar y sobrescribir.
+        caja = self.target_rect(index)
+        destino = getattr(track, "target", True)
+        if destino:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(TARGET_ON)
+            painter.drawRoundedRect(caja, 4, 4)
+        painter.setPen(QColor("#ffffff") if destino else
+                       (DIM_TEXT if track.enabled else QColor(theme.APAGADO)))
+        painter.drawText(caja, Qt.AlignCenter, track.name)
 
         for nombre, rect in self.header_buttons(index):
             valor = getattr(track, nombre)
@@ -1081,7 +1100,21 @@ class TimelineWidget(QWidget):
             self._scrub(pos.x())
             return
 
+        if self.tool == TOOL_HAND:
+            self._drag = {"zone": TOOL_HAND, "grab_x": pos.x(), "scroll": self.scroll_x,
+                          "moved": False, "item": None}
+            self.setCursor(Qt.ClosedHandCursor)
+            return
+        if self.tool == TOOL_ZOOM:
+            factor = 1 / 1.6 if event.modifiers() & Qt.AltModifier else 1.6
+            self.set_zoom(self.pixels_per_second * factor, pos.x())
+            return
+
         index, item, zone = self._item_at(pos.x(), pos.y())
+
+        if self.tool == TOOL_TRACK_FWD and index is not None:
+            self._press_track_forward(index, pos, event)
+            return
 
         # Lo de una pista bloqueada ni se selecciona: el clic mueve el
         # playhead, igual que en un hueco. Si en vez de soltar se arrastra,
@@ -1096,7 +1129,9 @@ class TimelineWidget(QWidget):
             return
 
         if self.tool == TOOL_RAZOR:
-            self.cut_requested.emit(item, self.time_for(pos.x()))
+            # Con Mayús corta todas las pistas, como la cuchilla de Premiere.
+            todas = bool(event.modifiers() & Qt.ShiftModifier)
+            self.cut_requested.emit(None if todas else item, self.time_for(pos.x()))
             return
 
         if event.modifiers() & Qt.ControlModifier:
@@ -1114,6 +1149,17 @@ class TimelineWidget(QWidget):
             self.selection_changed.emit(item)
         self.ignore_link = bool(event.modifiers() & Qt.AltModifier)
         self.update()
+
+        if self.tool in EDGE_TOOLS and zone in ("inicio", "fin"):
+            if self._press_edge_tool(index, item, zone, pos):
+                return
+        elif self.tool in EDGE_TOOLS:
+            return          # con estas herramientas el cuerpo solo selecciona
+        if self.tool == TOOL_SLIDE:
+            self._drag = {"item": item, "track": index, "zone": TOOL_SLIDE,
+                          "grab": self.time_for(pos.x()), "foto": self._snapshot(),
+                          "socios": self._linked_partners(item), "moved": False}
+            return
 
         if self.tool == TOOL_SLIP:
             if isinstance(item, Clip):
@@ -1148,6 +1194,120 @@ class TimelineWidget(QWidget):
             from vortex_studio.model.commands import head_state
             self._drag["heads"] = {id(x): head_state(x)
                                    for x in [item, *self._partners(item)]}
+
+    # --- herramientas de Premiere -------------------------------------------
+
+    def _snapshot(self) -> list:
+        """Todo lo que un recorte de Premiere puede cambiar, de todos los clips.
+
+        Estas ediciones recorren lo de después y tocan a los vecinos, así que
+        en cada movimiento del mouse se vuelve a partir de aquí: aplicarlas
+        sobre lo ya aplicado las iría acumulando.
+        """
+        from vortex_studio.model.commands import head_state
+        return [(clip, head_state(clip), getattr(clip, "speed", None))
+                for track in self.sequence.tracks for clip in track.clips]
+
+    def _restore_snapshot(self, foto: list) -> None:
+        from vortex_studio.model.commands import restore_head
+        for clip, estado, velocidad in foto:
+            restore_head(clip, estado)
+            if velocidad is not None:
+                clip.speed = velocidad
+        for track in self.sequence.tracks:
+            track.clips.sort(key=lambda c: c.start)
+
+    def _linked_partners(self, item, edge: str | None = None) -> list:
+        """Los enlazados de `item` que se editan con él (y comparten ese borde)."""
+        if self.ignore_link or not self.linked_selection:
+            return []
+        salida = []
+        for otro in self.sequence.linked(item):
+            pista = self.sequence.track_of(otro)
+            if otro is item or pista is None or pista.locked:
+                continue
+            if edge == "fin" and abs(otro.end - item.end) > 1e-4:
+                continue
+            if edge == "inicio" and abs(otro.start - item.start) > 1e-4:
+                continue
+            salida.append(otro)
+        return salida
+
+    def _press_edge_tool(self, index: int, item, zone: str, pos) -> bool:
+        """Ripple, rolling o velocidad sobre un borde. False = recorte normal."""
+        from vortex_studio.model import trims
+
+        drag = {"item": item, "track": index, "zone": self.tool, "edge": zone,
+                "foto": self._snapshot(), "socios": self._linked_partners(item, zone),
+                "moved": False}
+        if self.tool == TOOL_ROLL:
+            pista = self.sequence.tracks[index]
+            antes, despues = trims.neighbors(pista, item)
+            izquierdo, derecho = (item, despues) if zone == "fin" else (antes, item)
+            if izquierdo is None or derecho is None:
+                return False        # sin vecino, rodar es recortar
+            pares = []
+            for otro in self._linked_partners(izquierdo, "fin"):
+                pista_otro = self.sequence.track_of(otro)
+                _, siguiente = trims.neighbors(pista_otro, otro)
+                if siguiente is not None:
+                    pares.append((otro, siguiente))
+            drag.update(left=izquierdo, right=derecho, pairs=pares)
+        self._drag = drag
+        return True
+
+    def _press_track_forward(self, index: int, pos, event) -> None:
+        """Selección de pista hacia adelante (`A`): todo lo que sigue al clic."""
+        from vortex_studio.model import trims
+
+        t = self.time_for(pos.x())
+        pista = self.sequence.tracks[index] if event.modifiers() & Qt.ShiftModifier else None
+        elegidos = trims.select_forward(self.sequence, t, pista)
+        if not elegidos:
+            self.select(None)
+            return
+        principal = elegidos[0]
+        self.selected, self.extra = principal, elegidos[1:]
+        self.ignore_link = False
+        self.selection_changed.emit(principal)
+        self.update()
+        self._drag = {
+            "item": principal,
+            "track": self.sequence.tracks.index(self.sequence.track_of(principal)),
+            "zone": "cuerpo",
+            "fixed_track": True,
+            "grab": t,
+            "start": principal.start,
+            "duration": principal.duration,
+            "in_point": getattr(principal, "in_point", None),
+            "partners": [(p, p.start, p.duration, getattr(p, "in_point", None))
+                         for p in elegidos[1:]],
+            "moved": False,
+        }
+
+    def _edge_tool_drag(self, pos) -> None:
+        from vortex_studio.model import trims
+
+        drag = self._drag
+        item = drag["item"]
+        self._restore_snapshot(drag["foto"])
+        zone = drag["zone"]
+        if zone == TOOL_SLIDE:
+            delta = self.time_for(pos.x()) - drag["grab"]
+            trims.slide(self.sequence, item, delta, drag["socios"], self.source_duration)
+            return
+        ignorar = [item, *drag["socios"]]
+        if zone == TOOL_ROLL:
+            ignorar = [drag["left"], drag["right"], *(x for par in drag["pairs"] for x in par)]
+        t = self._snap_many(self.time_for(pos.x()), ignorar)
+        if zone == TOOL_RIPPLE:
+            trims.ripple_trim(self.sequence, item, drag["edge"], t, drag["socios"],
+                              self.source_duration)
+        elif zone == TOOL_ROLL:
+            trims.roll_edit(self.sequence, drag["left"], drag["right"], t, drag["pairs"],
+                            self.source_duration)
+        elif zone == TOOL_STRETCH:
+            trims.rate_stretch(self.sequence, item, drag["edge"], t, drag["socios"])
 
     def marquee_rect(self) -> QRectF | None:
         """El rectángulo, recortado a lo que se ve del tiempo.
@@ -1221,6 +1381,12 @@ class TimelineWidget(QWidget):
         index = self._track_index_at(pos.y())
         if index is None:
             return
+        if self.target_rect(index).adjusted(-2, -2, 2, 2).contains(pos):
+            track = self.sequence.tracks[index]
+            track.target = not getattr(track, "target", True)
+            self.update()
+            self.track_toggled.emit(track, "target")
+            return
         for nombre, rect in self.header_buttons(index):
             if rect.adjusted(-2, -2, 2, 2).contains(pos):
                 track = self.sequence.tracks[index]
@@ -1253,6 +1419,14 @@ class TimelineWidget(QWidget):
 
         self._drag["moved"] = True
         zone = self._drag["zone"]
+        if zone == TOOL_HAND:
+            self.user_scrolled(self._drag["scroll"] - (pos.x() - self._drag["grab_x"]))
+            return
+        if zone in (*EDGE_TOOLS, TOOL_SLIDE):
+            self._edge_tool_drag(pos)
+            self.live_edit.emit()
+            self.update()
+            return
         if zone == "slip":
             self._slip_drag(pos)
             self.live_edit.emit()       # el preview tiene que seguir al arrastre
@@ -1297,8 +1471,11 @@ class TimelineWidget(QWidget):
             for otro, inicio, _, _ in socios:
                 otro.start = inicio + corrido
 
-        # Cambio de pista: solo a una que acepte este tipo de elemento.
+        # Cambio de pista: solo a una que acepte este tipo de elemento. Con la
+        # selección hacia adelante todo se mueve en el tiempo, no de pista.
         index = self._track_index_at(pos.y())
+        if drag.get("fixed_track"):
+            index = None
         if index is not None and index != drag["track"]:
             target = self.sequence.tracks[index]
             if accepts(target, item) and not target.locked:
@@ -1355,6 +1532,22 @@ class TimelineWidget(QWidget):
             if not self._marquee["active"]:
                 self._scrub(self._marquee["origin"].x())     # fue un clic en un hueco
             self._marquee = None
+            self.update()
+            return
+
+        if self._drag is not None and self._drag["zone"] == TOOL_HAND:
+            self._drag = None
+            self.setCursor(Qt.OpenHandCursor)
+            return
+        if self._drag is not None and self._drag["zone"] in (*EDGE_TOOLS, TOOL_SLIDE):
+            if self._drag["moved"]:
+                self.edit_finished.emit({
+                    TOOL_RIPPLE: "Recorte de rizo",
+                    TOOL_ROLL: "Edición rodante",
+                    TOOL_STRETCH: "Ajuste de velocidad",
+                    TOOL_SLIDE: "Deslizar clip",
+                }[self._drag["zone"]])
+            self._drag = None
             self.update()
             return
 
@@ -1440,8 +1633,23 @@ class TimelineWidget(QWidget):
     def _update_cursor(self, pos) -> None:
         if self.tool in (TOOL_RAZOR, TOOL_SLIP):
             return
+        if self.tool == TOOL_HAND:
+            self.setCursor(Qt.OpenHandCursor)
+            return
+        if self.tool == TOOL_ZOOM:
+            self.setCursor(Qt.CrossCursor)
+            return
         _, item, zone = self._item_at(pos.x(), pos.y())
         if item is None:
+            self.setCursor(Qt.ArrowCursor)
+        elif self.tool in EDGE_TOOLS:
+            if zone in ("inicio", "fin"):
+                self.setCursor(Qt.SplitHCursor if self.tool != TOOL_STRETCH else Qt.SizeHorCursor)
+            else:
+                self.setCursor(Qt.ArrowCursor)
+        elif self.tool == TOOL_SLIDE:
+            self.setCursor(Qt.SizeHorCursor)
+        elif self.tool == TOOL_TRACK_FWD:
             self.setCursor(Qt.ArrowCursor)
         elif zone in ("inicio", "fin"):
             self.setCursor(Qt.SizeHorCursor)

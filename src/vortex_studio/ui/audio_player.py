@@ -15,6 +15,7 @@ from __future__ import annotations
 import traceback
 from collections import deque
 
+import av
 import numpy as np
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtMultimedia import QAudioFormat, QAudioSink, QMediaDevices
@@ -23,6 +24,7 @@ from vortex_studio.media.audio import LAYOUT, RATE, silence
 from vortex_studio.media.mixer import AudioMixer
 
 CHUNK_MS = 120          # cuánto audio se adelanta en cada empujón
+REVERSE_CHUNK = 0.5     # de cuántos segundos son los trozos al tocar hacia atrás
 BYTES_PER_FRAME = 4     # estéreo, 16 bits
 METER_WINDOW = RATE // 50   # el medidor mide de 20 en 20 ms
 
@@ -46,6 +48,7 @@ class AudioPlayer(QObject):
         self._queued = 0            # muestras mandadas desde el arranque
         self._reported = -1         # hasta qué muestra ya se le contó al medidor
         self._total = 0             # muestras que dura el tramo que se está tocando
+        self._rate = 1.0            # a qué velocidad suena (J/K/L): 2.0 = el doble
 
         self._pump = QTimer(self)
         self._pump.setInterval(CHUNK_MS // 2)
@@ -70,9 +73,17 @@ class AudioPlayer(QObject):
 
     # --- control ----------------------------------------------------------
 
-    def start(self, clips: list, desde: float, hasta: float, options: dict | None = None) -> bool:
+    def start(self, clips: list, desde: float, hasta: float, options: dict | None = None,
+              rate: float = 1.0, reverse: bool = False) -> bool:
+        """Toca la mezcla de `desde` a `hasta`.
+
+        `rate` y `reverse` son el J/K/L de Premiere: a 2× o a 4× el sonido va
+        más rápido **sin cambiar el tono** (`atempo`), y hacia atrás suena al
+        revés, desde `hasta` hasta `desde`. `position()` sigue contando en
+        tiempo de la secuencia, así que la imagen sigue al sonido igual.
+        """
         self.stop()
-        if not clips or not self.available or hasta <= desde:
+        if not clips or not self.available or hasta <= desde or rate <= 0:
             return False
 
         try:
@@ -80,7 +91,12 @@ class AudioPlayer(QObject):
             # están encimadas, al editar se tiene que oír lo mismo que va a
             # salir en el archivo final.
             mezcla = AudioMixer(clips, rate=RATE, layout=LAYOUT, fmt="s16", **(options or {}))
-            self._frames = mezcla.stream(desde, hasta)
+            cuadros = (_backwards(mezcla, desde, hasta) if reverse
+                       else mezcla.stream(desde, hasta))
+            if abs(rate - 1.0) > 1e-6:
+                cuadros = _tempo(cuadros, rate)
+            self._frames = cuadros
+            self._rate = rate
             self._mix = mezcla
             self._sink = QAudioSink(QMediaDevices.defaultAudioOutput(), self._format)
             self._sink.setVolume(self._volume)
@@ -94,7 +110,7 @@ class AudioPlayer(QObject):
         self._levels.clear()
         self._queued = 0
         self._reported = -1
-        self._total = int(round((hasta - desde) * RATE))
+        self._total = int(round((hasta - desde) / rate * RATE))
         self._push()                    # llenar antes de arrancar el reloj
         self._pump.start()
         return True
@@ -118,10 +134,10 @@ class AudioPlayer(QObject):
             self._sink.setVolume(self._volume)
 
     def position(self) -> float:
-        """Segundos de audio ya entregados a la tarjeta."""
+        """Segundos de la secuencia que ya sonaron (a 2×, dos por segundo)."""
         if self._sink is None:
             return 0.0
-        return self._sink.processedUSecs() / 1_000_000.0
+        return self._sink.processedUSecs() / 1_000_000.0 * self._rate
 
     def levels(self) -> tuple[float, float, bool]:
         """(pico izquierdo, pico derecho, ¿el limitador actuó?) de lo que suena ahora.
@@ -139,7 +155,7 @@ class AudioPlayer(QObject):
         """
         if self._sink is None or not self._levels:
             return 0.0, 0.0, False
-        ahora = int(self.position() * RATE)
+        ahora = int(self._sink.processedUSecs() / 1_000_000.0 * RATE)
         # Lo que sonó en (previo, ahora]. Si no se avanzó, al menos la muestra
         # de ahora: sin eso la barra se caería a cero entre salto y salto.
         previo = min(self._reported, ahora - 1)
@@ -218,3 +234,73 @@ class AudioPlayer(QObject):
                 picos = trozo.max(axis=0) / 32768.0
                 self._levels.append((self._queued + inicio, float(picos[0]), float(picos[1])))
         self._queued += len(muestras)
+
+
+# --- J/K/L -----------------------------------------------------------------
+
+def _backwards(mezcla: AudioMixer, desde: float, hasta: float):
+    """La mezcla de `hasta` hacia `desde`, al revés, en trozos de medio segundo.
+
+    No hay forma de decodificar audio hacia atrás: se mezcla cada trozo hacia
+    adelante y se voltea. Medio segundo es poco para que la espera de cada
+    trozo no se note y mucho para no pagar un salto del decodificador a cada
+    rato.
+    """
+    fin = hasta
+    while fin > desde + 1e-6:
+        inicio = max(desde, fin - REVERSE_CHUNK)
+        partes = []
+        for frame in mezcla.stream(inicio, fin):
+            datos = np.frombuffer(bytes(frame.planes[0])[: frame.samples * BYTES_PER_FRAME],
+                                  dtype=np.int16)
+            partes.append(datos.reshape(-1, 2))
+        if partes:
+            bloque = np.ascontiguousarray(np.concatenate(partes)[::-1])
+            salida = av.AudioFrame.from_ndarray(bloque.reshape(1, -1), format="s16",
+                                                layout=LAYOUT)
+            salida.sample_rate = RATE
+            yield salida
+        fin = inicio
+
+
+def _tempo(cuadros, rate: float):
+    """Cambia la velocidad del sonido sin cambiar el tono (`atempo`).
+
+    `atempo` va de 0.5 a 100 por instancia: para 0.25× se encadenan dos de
+    0.5, como en `media/audio.py`.
+    """
+    graph = av.filter.Graph()
+    entrada = graph.add("abuffer", f"sample_rate={RATE}:sample_fmt=s16"
+                                   f":channel_layout={LAYOUT}:time_base=1/{RATE}")
+    cadena = [entrada]
+    resto = rate
+    while resto < 0.5 - 1e-9:
+        cadena.append(graph.add("atempo", "0.5"))
+        resto /= 0.5
+    cadena.append(graph.add("atempo", f"{resto:.6f}"))
+    cadena.append(graph.add("aformat", f"sample_fmts=s16:channel_layouts={LAYOUT}"
+                                       f":sample_rates={RATE}"))
+    sink = graph.add("abuffersink")
+    cadena.append(sink)
+    for a, b in zip(cadena, cadena[1:]):
+        a.link_to(b)
+    graph.configure()
+
+    def jalar():
+        while True:
+            try:
+                frame = sink.pull()
+            except (av.error.BlockingIOError, av.error.EOFError):
+                return
+            frame.pts = None
+            yield frame
+
+    for frame in cuadros:
+        frame.pts = None
+        entrada.push(frame)
+        yield from jalar()
+    try:
+        entrada.push(None)
+    except Exception:
+        return
+    yield from jalar()

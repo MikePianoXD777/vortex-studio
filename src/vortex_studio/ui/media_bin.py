@@ -294,6 +294,8 @@ class _BinList(QListWidget):
 class MediaBin(QDockWidget):
     import_requested = Signal()
     insert_requested = Signal(object)       # ruta
+    # Doble clic: abrir en el monitor de origen, como en Premiere.
+    open_requested = Signal(object)         # ruta
     title_requested = Signal(str)           # posición del texto
     subtitles_requested = Signal()
 
@@ -359,7 +361,7 @@ class MediaBin(QDockWidget):
         self.list.setItemDelegate(_CardDelegate(self.list))
         self.list.setMouseTracking(True)
         self.list.itemDoubleClicked.connect(
-            lambda item: self.insert_requested.emit(Path(item.data(PATH_ROLE))))
+            lambda item: self.open_requested.emit(Path(item.data(PATH_ROLE))))
         self.list.import_clicked.connect(self.import_requested.emit)
 
         pagina_medios = QWidget()
