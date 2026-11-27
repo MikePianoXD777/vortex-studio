@@ -19,6 +19,7 @@ class MaskPenMixin:
         self.mask_pen.changed.connect(self._pen_live)
         self.mask_pen.committed.connect(self._pen_committed)
         self.mask_pen.selection_changed.connect(self._pen_selection)
+        self.mask_pen.notice.connect(lambda texto: self.statusBar().showMessage(texto, 7000))
         pluma = self.mask_panel.pluma
         pluma.pen_toggled.connect(self.set_pen_tool)
         pluma.selected.connect(lambda i: self.mask_pen.select(i))
@@ -40,6 +41,8 @@ class MaskPenMixin:
             activa = False
         self._pen_sync(item)
         self.mask_pen.set_active(activa)
+        if not activa:
+            self.mask_pen.vertex_index = -1     # sin pluma, Supr vuelve a ser de los clips
         self.mask_pen.visible = activa or self.mask_pen.visible
         self.mask_panel.pluma.set_pen_active(activa)
         if hasattr(self, "_pen_action"):
@@ -82,7 +85,7 @@ class MaskPenMixin:
 
     def _pen_key(self, key: str) -> bool:
         """Supr o Esc con la pluma en juego. Devuelve `True` si se las quedó."""
-        if not hasattr(self, "mask_pen") or not self.mask_pen.editing:
+        if not hasattr(self, "mask_pen") or not self.mask_pen.active:
             return False
         if key == "delete":
             return self.mask_pen.delete_vertex()

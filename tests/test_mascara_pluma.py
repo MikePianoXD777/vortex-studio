@@ -375,6 +375,8 @@ def test_alt_cambia_esquina_y_curva_ctrl_agrega_y_supr_borra(con_clip):
     _clic(pv, 0.5, 0.25, mods=Qt.ControlModifier)             # sobre un tramo
     assert len(p.points) == n + 1
     assert v.mask_pen.vertex_index == 1
+    v.set_pen_tool(True)
+    v.mask_pen.select(0, 1)
     v.delete_selected()                                        # Supr: borra el vértice, no el clip
     assert len(p.points) == n
     assert v.sequence.top_clip_at(0.5) is clip
@@ -422,3 +424,138 @@ def test_preview_y_exportacion_dan_lo_mismo(tmp_path, con_clip):
     finally:
         fuente.close()
     assert en_preview[(0.5, 0.5)] > 100 and en_preview[(0.05, 0.05)] < 30
+
+
+# --- correcciones de la revisión ------------------------------------------------------
+
+def test_combinar_no_ensucia_el_cache_de_la_forma(qapp):
+    from vortex_studio.ui.compositor import mask_image
+    forma = Mask(shape="Rectángulo", x=0.25, y=0.5, width=0.4, height=0.8, feather=0.0)
+    antes = mask_image(100, 100, forma).copy()
+    m = forma.copy()
+    m.paths = [cuadro(0.6, 0.2, 0.9, 0.8)]
+    mask_raster.mask_image(100, 100, m, mask_image)
+    despues = mask_image(100, 100, forma)
+    assert despues == antes
+    assert alfa(despues, 0.75, 0.5) == 0
+
+
+def _clip_con_trazo_animado(inicio=0.0):
+    from pathlib import Path
+    from vortex_studio.model import Clip
+    s = Sequence.default()
+    clip = Clip(source=Path("/tmp/x.mp4"), start=inicio, duration=4.0)
+    s.tracks[0].add(clip)
+    p = cuadro()
+    p.keys = [[0.0, [list(v) for v in p.points]],
+              [4.0, [[v[0] + 0.4, *v[1:]] for v in p.points]]]
+    clip.mask.paths = [p]
+    return s, clip, p
+
+
+def test_dividir_recorre_los_keyframes_del_trazado(qapp):
+    from vortex_studio.model.commands import split_item
+    s, clip, p = _clip_con_trazo_animado()
+    segunda = split_item(s, clip, 1.0)
+    q = segunda.mask.paths[0]
+    # En la segunda mitad, el instante 0 es el 1.0 del clip original
+    assert q.points_at(0.0)[0][0] == pytest.approx(p.points_at(1.0)[0][0])
+    assert q.points_at(1.0)[0][0] == pytest.approx(p.points_at(2.0)[0][0])
+    assert clip.mask.paths[0].points_at(0.5)[0][0] == pytest.approx(p.points_at(0.5)[0][0])
+
+
+def test_recortar_el_inicio_recorre_los_keyframes_del_trazado(qapp):
+    from vortex_studio.model.commands import trim_head
+    s, clip, p = _clip_con_trazo_animado()
+    esperado = p.points_at(1.0)[0][0]
+    trim_head(clip, 1.0)
+    assert clip.mask.paths[0].points_at(0.0)[0][0] == pytest.approx(esperado)
+
+
+def test_agregar_vertice_en_trazado_animado_lo_pone_en_todos_los_keyframes(qapp):
+    _, _, p = _clip_con_trazo_animado()
+    antes = [M.flatten(p, k[1], steps=32) for k in p.keys]
+    nuevo = []
+    assert M.edit_structure(p, 0.0, lambda q: nuevo.append(M.split_segment(q, True, 0, 0.5)))
+    assert len(p.keys) == 2 and all(len(k[1]) == 5 for k in p.keys)
+    for k, viejo in zip(p.keys, antes):
+        despues = M.flatten(p, k[1], steps=32)
+        for x, y in viejo[::5]:
+            assert min(((x - u) ** 2 + (y - v) ** 2) ** 0.5 for u, v in despues) < 0.01
+    assert len(p.points_at(2.0)) == 5
+    assert M.edit_structure(p, 0.0, lambda q: q.pop(nuevo[0]))
+    assert all(len(k[1]) == 4 for k in p.keys)
+
+
+def test_keyframes_con_distinto_numero_de_vertices_caen_al_comportamiento_viejo(qapp):
+    _, _, p = _clip_con_trazo_animado()
+    p.keys[1][1].append(vertex(0.5, 0.9))
+    assert not M.can_edit_structure(p)
+    assert M.edit_structure(p, 0.0, lambda q: q.append(vertex(0.1, 0.1))) is False
+    assert p.keys == [] and len(p.points) == 5
+
+
+def test_supr_y_ctrl_clic_en_trazado_animado_conservan_la_animacion(con_clip):
+    v, clip = con_clip
+    pv = _cuadro_cerrado(v)
+    p = clip.mask.paths[0]
+    p.set_animated(0.0, True)
+    p.set_points_at(1.0, [[x[0] + 0.1, *x[1:]] for x in p.points])
+    v.set_pen_tool(True)
+    v.mask_pen.select(0, -1)
+    _clic(pv, 0.5, 0.25, mods=Qt.ControlModifier)
+    assert len(p.keys) == 2 and all(len(k[1]) == 5 for k in p.keys)
+    v.mask_pen.select(0, 1)
+    v.delete_selected()
+    assert len(p.keys) == 2 and all(len(k[1]) == 4 for k in p.keys)
+
+
+def test_supr_con_la_pluma_apagada_borra_el_clip(con_clip):
+    v, clip = con_clip
+    pv = _cuadro_cerrado(v)
+    v.mask_pen.select(0, 1)
+    v.mask_pen.visible = True
+    assert not v.mask_pen.active
+    v.delete_selected()
+    assert clip not in [c for t in v.sequence.tracks for c in t.clips]
+
+
+def test_los_campos_base_de_la_mascara_se_sanean(qapp):
+    m = Mask.from_dict({"shape": "Círculo", "x": float("nan"), "y": "dos", "width": None,
+                        "height": float("inf"), "rotation": [1], "feather": float("-inf"),
+                        "invert": "sí"})
+    base = Mask()
+    assert (m.x, m.y, m.width, m.height, m.rotation, m.feather) == (
+        base.x, base.y, base.width, base.height, base.rotation, base.feather)
+    assert m.shape == "Círculo" and m.invert is False
+
+
+def test_puntos_de_ahora_con_otro_numero_de_vertices(qapp):
+    p = cuadro()
+    p.keys = [[0.0, [list(x) for x in p.points]],
+              [1.0, [vertex(0.1, 0.1), vertex(0.9, 0.1), vertex(0.9, 0.5), vertex(0.9, 0.9),
+                     vertex(0.1, 0.9)]]]
+    p.points = [list(x) for x in p.keys[0][1]]
+    pts = p.points_at(5.0)
+    assert len(pts) == 5 and len(p.points) == 4
+    assert len(M.flatten(p, pts, steps=4)) == 5 * 4
+    assert p.n_segments(len(pts)) == 5
+    img = mask_raster.mask_image(60, 60, mascara(p.resolved(5.0)))
+    assert alfa(img, 0.8, 0.7) == 255
+
+
+def test_calado_menor_a_un_pixel_se_suaviza_en_baja_resolucion(qapp):
+    # 0.002 de 100 px de alto = 0.2 px: antes no se suavizaba nada
+    p = cuadro(0.25, 0.25, 0.75, 0.75, feather=0.002)
+    img = mask_raster.mask_image(100, 100, mascara(p))
+    fila = [img.pixelColor(x, 50).alpha() for x in range(20, 30)]
+    assert any(5 < a < 250 for a in fila)
+
+
+def test_el_cache_de_mascaras_tiene_tope_en_bytes(qapp, monkeypatch):
+    monkeypatch.setattr(mask_raster, "CACHE_BYTES", 3 * 100 * 100 * 4)
+    mask_raster.clear_cache()
+    for i in range(6):
+        mask_raster.mask_image(100, 100, mascara(cuadro(0.1 + i * 0.05, 0.1, 0.9, 0.9)))
+    assert len(mask_raster._cache) <= 3
+    assert sum(i.sizeInBytes() for i in mask_raster._cache.values()) <= 3 * 100 * 100 * 4

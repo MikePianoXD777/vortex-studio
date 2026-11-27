@@ -44,6 +44,7 @@ class MaskPen(QObject):
     changed = Signal()
     committed = Signal(str)
     selection_changed = Signal()
+    notice = Signal(str)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -106,7 +107,8 @@ class MaskPen(QObject):
 
     def has_vertex_selected(self) -> bool:
         p = self.current
-        return self.editing and p is not None and 0 <= self.vertex_index < len(p.points)
+        return (self.editing and p is not None
+                and 0 <= self.vertex_index < len(self._points(p)))
 
     # --- puntos del trazado en este instante -----------------------------
 
@@ -116,10 +118,15 @@ class MaskPen(QObject):
     def _write(self, path: MaskPath, pts: list) -> None:
         path.set_points_at(self.local, pts)
 
-    def _structural(self, path: MaskPath, pts: list) -> None:
-        """Agregar o quitar vértices: las claves ya no sirven, el trazado deja de animarse."""
-        path.keys = []
-        path.points = pts
+    def _structural(self, path: MaskPath, fn) -> None:
+        """Agrega o quita vértices con `fn(puntos)` en **todos** los keyframes.
+
+        Solo si los keyframes tienen distinto número de vértices no se puede, y
+        el trazado queda fijo con la forma de ahora: se avisa en la barra.
+        """
+        if not M.edit_structure(path, self.local, fn):
+            self.notice.emit("Los keyframes del trazado no tienen los mismos vértices: "
+                             "el trazado dejó de animarse y quedó con la forma de ahora.")
 
     # --- geometría en pixeles ---------------------------------------------
 
@@ -147,7 +154,7 @@ class MaskPen(QObject):
     def _hit_segment(self, path: MaskPath, pts: list, p, size):
         mejor = None
         pasos = 24
-        for i in range(path.segment_count):
+        for i in range(path.n_segments(len(pts))):
             seg = path.segment(i, pts)
             prev = M.cubic_point(seg, 0.0)
             for k in range(1, pasos + 1):
@@ -203,13 +210,13 @@ class MaskPen(QObject):
                 self.select(idx, v)
                 self._begin(DRAG_VERTEX, trazo, pts, "Mover vértice")
                 return True
-            if ctrl and trazo.segment_count:
+            if ctrl and trazo.n_segments(len(pts)):
                 s = self._hit_segment(trazo, pts, p, size)
                 if s is not None:
-                    pts = [list(x) for x in pts]
-                    nuevo = M.split_segment(pts, trazo.closed, s[0], s[1])
-                    self._structural(trazo, pts)
-                    self.select(idx, nuevo)
+                    nuevo = []
+                    self._structural(trazo, lambda q: nuevo.append(
+                        M.split_segment(q, trazo.closed, s[0], s[1])))
+                    self.select(idx, nuevo[0])
                     self.committed.emit("Agregar vértice")
                     return True
 
@@ -220,8 +227,8 @@ class MaskPen(QObject):
                 trazo = MaskPath(name=f"Máscara ({len(self.paths) + 1})")
                 self.item.mask.paths.append(trazo)
                 self.path_index = len(self.paths) - 1
-            pts = [list(v) for v in trazo.points] + [M.vertex(nx, ny)]
-            self._structural(trazo, pts)
+            self._structural(trazo, lambda q: q.append(M.vertex(nx, ny)))
+            pts = self._points(trazo)
             self.vertex_index = len(pts) - 1
             self._begin(DRAG_NEW, trazo, pts, "Agregar vértice")
             self.selection_changed.emit()
@@ -279,10 +286,7 @@ class MaskPen(QObject):
         else:
             return False
         self._moved = True
-        if self._mode == DRAG_NEW:
-            trazo.points = pts
-        else:
-            self._write(trazo, pts)
+        self._write(trazo, pts)
         self.changed.emit()
         return True
 
@@ -302,16 +306,16 @@ class MaskPen(QObject):
         trazo = self.current
         if not self.has_vertex_selected() or trazo is None:
             return False
-        pts = [list(v) for v in self._points(trazo)]
-        del pts[self.vertex_index]
-        if len(pts) < (M.MIN_VERTICES if trazo.closed else 1):
+        quedan = len(self._points(trazo)) - 1
+        if quedan < (M.MIN_VERTICES if trazo.closed else 1):
             del self.paths[self.path_index]
             self.path_index = min(self.path_index, len(self.paths) - 1)
             self.vertex_index = -1
             self.committed.emit("Borrar máscara")
         else:
-            self._structural(trazo, pts)
-            self.vertex_index = min(self.vertex_index, len(pts) - 1)
+            quitar = self.vertex_index
+            self._structural(trazo, lambda q: q.pop(quitar))
+            self.vertex_index = min(self.vertex_index, quedan - 1)
             self.committed.emit("Borrar vértice")
         self.selection_changed.emit()
         return True

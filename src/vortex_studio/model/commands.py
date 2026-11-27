@@ -212,6 +212,9 @@ def split_item(sequence: Sequence, item, t: float):
     # la transformación, por la misma razón.
     for ruta, puntos in list((getattr(item, "anim", None) or {}).items()):
         second.anim[ruta] = kf.shift(puntos, -left)
+    # El trazado animado de las máscaras de pluma también se recorre.
+    for trazo in getattr(getattr(second, "mask", None), "paths", ()):
+        trazo.shift_keys(-left)
     # Los de tiempo además cambian de valor: la segunda mitad empieza más
     # adelante en el material. Ver `timeremap.rebase`.
     if isinstance(item, Clip) and timeremap.is_remapped(item):

@@ -84,8 +84,14 @@ class Mask:
     @classmethod
     def from_dict(cls, data: dict) -> "Mask":
         """Lee una máscara guardada. Lo que falte toma su valor por omisión."""
-        nombres = {f.name for f in fields(cls)} - {"paths"}
-        base = cls(**{k: v for k, v in data.items() if k in nombres})
+        base = cls()
+        for nombre in ("x", "y", "width", "height", "rotation", "feather"):
+            if nombre in data:
+                setattr(base, nombre, _num(data[nombre], getattr(base, nombre)))
+        if isinstance(data.get("shape"), str):
+            base.shape = data["shape"]
+        if isinstance(data.get("invert"), (bool, int)):
+            base.invert = bool(data["invert"])
         crudas = data.get("paths")
         if isinstance(crudas, list):
             base.paths = [p for p in (MaskPath.from_dict(d) for d in crudas
@@ -239,10 +245,18 @@ class MaskPath:
 
     # --- geometría ---
 
+    def n_segments(self, n: int | None = None) -> int:
+        """Cuántos tramos hay con `n` vértices (los del instante que se mira).
+
+        Con el trazado animado los vértices de ahora pueden ser otro número
+        que `self.points`: quien conoce los puntos de su instante pasa `n`.
+        """
+        n = len(self.points) if n is None else n
+        return n if self.closed and n >= 2 else max(0, n - 1)
+
     @property
     def segment_count(self) -> int:
-        n = len(self.points)
-        return n if self.closed and n >= 2 else max(0, n - 1)
+        return self.n_segments()
 
     def segment(self, i: int, points: list | None = None):
         """Los cuatro puntos bezier del tramo `i`: inicio, control, control, fin."""
@@ -266,7 +280,7 @@ def flatten(path: MaskPath, points: list | None = None, steps: int = 16) -> list
     if len(pts) < 2:
         return [(v[VX], v[VY]) for v in pts]
     salida = []
-    for i in range(path.segment_count):
+    for i in range(path.n_segments(len(pts))):
         seg = path.segment(i, pts)
         salida.extend(cubic_point(seg, k / steps) for k in range(steps))
     if not path.closed:
@@ -309,6 +323,35 @@ def split_segment(points: list, closed: bool, i: int, t: float) -> int:
     nuevo = vertex(s[0], s[1], r0[0] - s[0], r0[1] - s[1], r1[0] - s[0], r1[1] - s[1])
     points.insert(i + 1, nuevo)
     return i + 1
+
+
+def can_edit_structure(path: MaskPath) -> bool:
+    """¿Se puede agregar o quitar un vértice en todos los keyframes a la vez?
+    Sí si el trazado no se anima, o si todos los keyframes tienen los mismos vértices."""
+    return not path.keys or len({len(k[1]) for k in path.keys}) == 1
+
+
+def edit_structure(path: MaskPath, local: float, fn) -> bool:
+    """Aplica `fn(puntos)` —que agrega o quita vértices en su lugar— a los vértices
+    de ahora y, si el trazado está animado, a los de **cada** keyframe, para que
+    la animación siga en pie. Devuelve `False` si los keyframes no tienen los
+    mismos vértices: ahí el trazado queda fijo con la forma de ahora y se pierde
+    la animación (quien llama avisa)."""
+    if not path.keys:
+        pts = [list(v) for v in path.points]
+        fn(pts)
+        path.points = pts
+        return True
+    if not can_edit_structure(path):
+        pts = [list(v) for v in path.points_at(local)]
+        fn(pts)
+        path.points, path.keys = pts, []
+        return False
+    for k in path.keys:
+        k[1] = [list(v) for v in k[1]]
+        fn(k[1])
+    path.points = [list(v) for v in path.keys[0][1]]
+    return True
 
 
 def toggle_corner(points: list, closed: bool, i: int) -> bool:

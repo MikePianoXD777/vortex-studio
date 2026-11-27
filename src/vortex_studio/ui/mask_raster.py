@@ -38,6 +38,7 @@ from vortex_studio.model.mask import (
 )
 
 CACHE_LIMIT = 12
+CACHE_BYTES = 256 * 1024 * 1024     # tope en memoria, además del de entradas
 _cache: dict[tuple, QImage] = {}
 
 _BLANCO = QColor(255, 255, 255)
@@ -45,6 +46,15 @@ _BLANCO = QColor(255, 255, 255)
 
 def clear_cache() -> None:
     _cache.clear()
+
+
+def _remember(clave: tuple, imagen: QImage) -> None:
+    """Guarda el mapa tirando los más viejos hasta caber en entradas y en bytes."""
+    peso = imagen.sizeInBytes()
+    total = sum(i.sizeInBytes() for i in _cache.values())
+    while _cache and (len(_cache) >= CACHE_LIMIT or total + peso > CACHE_BYTES):
+        total -= _cache.pop(next(iter(_cache))).sizeInBytes()
+    _cache[clave] = imagen
 
 
 def qpath(path: MaskPath, width: float, height: float, points=None) -> QPainterPath:
@@ -55,7 +65,7 @@ def qpath(path: MaskPath, width: float, height: float, points=None) -> QPainterP
         return salida
     salida.setFillRule(Qt.WindingFill)
     salida.moveTo(pts[0][VX] * width, pts[0][VY] * height)
-    for i in range(path.segment_count):
+    for i in range(path.n_segments(len(pts))):
         a, b = pts[i % len(pts)], pts[(i + 1) % len(pts)]
         salida.cubicTo(
             QPointF((a[VX] + a[OX]) * width, (a[VY] + a[OY]) * height),
@@ -86,6 +96,10 @@ def path_alpha(width: int, height: int, path: MaskPath) -> QImage:
     # Mismo tope que las máscaras de formas: un calado absurdo no puede pedir
     # un lienzo de millones de pixeles.
     radio = max(0.0, min(0.5, path.feather)) * height
+    if path.feather > 0:
+        # Un calado de menos de 1 px (en el preview chico) no se desenfocaba y el
+        # preview salía más duro que la exportación: se suaviza como con 1.5 px (con 1 el escalado no cambia nada).
+        radio = max(radio, 1.5)
     margen = int(radio * 2) + 2
 
     forma = qpath(path, width, height)
@@ -147,7 +161,8 @@ def mask_image(width: int, height: int, mask: Mask, shape_image=None) -> QImage:
 
     acc: QImage | None = None
     if mask.has_shape and shape_image is not None:
-        acc = shape_image(width, height, mask)
+        # Copia: la imagen es la del caché del compositor y aquí se le pinta encima.
+        acc = shape_image(width, height, mask).copy()
         if mask.invert:
             neg = _blank(width, height, fill=True)
             p = QPainter(neg)
@@ -172,7 +187,5 @@ def mask_image(width: int, height: int, mask: Mask, shape_image=None) -> QImage:
 
     if acc is None:
         acc = _blank(width, height, fill=True)
-    if len(_cache) >= CACHE_LIMIT:
-        _cache.clear()
-    _cache[clave] = acc
+    _remember(clave, acc)
     return acc
