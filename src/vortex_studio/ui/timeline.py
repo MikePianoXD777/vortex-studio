@@ -36,6 +36,7 @@ from vortex_studio.model.commands import slip as slip_clip
 from vortex_studio.model.project import DIP_BLACK, DIP_WHITE
 from vortex_studio.model.transitions import TRANSITION_MIME, decode_drag
 from vortex_studio.ui import theme
+from vortex_studio.ui.timeline_bands import BandsMixin
 from vortex_studio.ui.waveforms import WaveformCache
 from vortex_studio.ui.widgets import draw_icon
 
@@ -184,7 +185,7 @@ def _mono(pixels: int) -> QFont:
     return fuente
 
 
-class TimelineWidget(QWidget):
+class TimelineWidget(BandsMixin, QWidget):
     """Muestra la secuencia y deja editarla."""
 
     playhead_moved = Signal(float)
@@ -749,6 +750,7 @@ class TimelineWidget(QWidget):
             self._draw_wave(painter, clip, rect)
 
         self._draw_fades(painter, clip, rect)
+        self._draw_band(painter, clip, rect, track_kind)     # volumen u opacidad
         self._draw_keyframes(painter, clip, rect)
 
         self._draw_clip_markers(painter, clip, rect)
@@ -1130,6 +1132,9 @@ class TimelineWidget(QWidget):
                              "before": [x for x in [self.selected, *self.extra] if x is not None]}
             return
 
+        if self._band_press(index, item, zone, pos, event):     # banda de volumen u opacidad
+            return
+
         if self.tool == TOOL_RAZOR:
             # Con Mayús corta todas las pistas, como la cuchilla de Premiere.
             todas = bool(event.modifiers() & Qt.ShiftModifier)
@@ -1400,6 +1405,9 @@ class TimelineWidget(QWidget):
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         pos = event.position()
 
+        if self._band_move(pos):
+            return
+
         if self._marquee is not None:
             self._marquee["current"] = QPointF(pos)
             origen = self._marquee["origin"]
@@ -1523,6 +1531,8 @@ class TimelineWidget(QWidget):
                 otro.duration = max(minimum, item.end - otro.start)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._band_release():
+            return
         self._scrubbing = False
         self._snap_at = None
 
@@ -1654,6 +1664,8 @@ class TimelineWidget(QWidget):
             return
         if self.tool == TOOL_ZOOM:
             self.setCursor(Qt.CrossCursor)
+            return
+        if self._band_cursor(pos):
             return
         _, item, zone = self._item_at(pos.x(), pos.y())
         if item is None:
