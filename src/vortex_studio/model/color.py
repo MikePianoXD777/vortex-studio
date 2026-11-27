@@ -7,6 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from vortex_studio.model.curves import Curves
+from vortex_studio.model.lumetri import Lumetri
 
 # Rangos tal como se ven en la interfaz. El neutro de cada uno es el valor
 # en que el ajuste no hace nada.
@@ -79,6 +80,10 @@ class ColorAdjust:
     ocio_config: str = ""       # vacío: la configuración de estudio que trae OCIO
     ocio_space: str = ""
 
+    # Lumetri: altas luces/sombras/blancos/negros, ruedas, curvas con puntos,
+    # HSL secundario y creativa. Neutro por omisión (ver `model/lumetri.py`).
+    lumetri: Lumetri = field(default_factory=Lumetri)
+
     @property
     def effects_signature(self) -> tuple:
         return tuple((e.get("plugin", ""), tuple(sorted((e.get("values") or {}).items())),
@@ -102,7 +107,8 @@ class ColorAdjust:
         return (self.brightness, self.contrast, self.saturation, self.gamma,
                 self.temperature, self.vignette, tuple(self.curves.points()),
                 self.exposure, self.tint, self.lgg, self.lut, self.lut_intensity,
-                self.effects_signature, self.input_space, self.ocio_config, self.ocio_space)
+                self.effects_signature, self.input_space, self.ocio_config, self.ocio_space,
+                self.lumetri.signature)
 
     @property
     def lgg(self) -> tuple:
@@ -130,6 +136,17 @@ class ColorAdjust:
     @property
     def is_neutral(self) -> bool:
         """Si nada está tocado, no vale la pena montar el filtro."""
+        return self.ffmpeg_is_neutral and self.lumetri.is_neutral
+
+    @property
+    def base_is_neutral(self) -> bool:
+        """Brillo, contraste, gamma, exposición y las ruedas por canal: la tabla `lutrgb`."""
+        return ((self.brightness, self.contrast, self.gamma, self.exposure) == (0, 100, 100, 0)
+                and self.lgg_is_neutral)
+
+    @property
+    def ffmpeg_is_neutral(self) -> bool:
+        """Lo mismo, sin contar Lumetri: lo que se resuelve en el grafo de FFmpeg."""
         return ((self.brightness, self.contrast, self.saturation,
                  self.gamma, self.temperature, self.vignette,
                  self.exposure, self.tint)
@@ -150,6 +167,7 @@ class ColorAdjust:
         self.lut, self.lut_intensity = "", 100
         self.effects = []
         self.input_space, self.ocio_config, self.ocio_space = SPACE_NONE, "", ""
+        self.lumetri.reset()
 
     # --- conversión a los factores que espera FFmpeg ----------------------
 
@@ -202,6 +220,7 @@ class ColorAdjust:
                          "enabled": bool(e.get("enabled", True))} for e in otro.effects]
         self.input_space, self.ocio_config = otro.input_space, otro.ocio_config
         self.ocio_space = otro.ocio_space
+        self.lumetri.apply(otro.lumetri)
 
     def apply(self, otro: "ColorAdjust") -> None:
         self.brightness, self.contrast = otro.brightness, otro.contrast

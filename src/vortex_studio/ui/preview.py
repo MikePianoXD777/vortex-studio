@@ -24,6 +24,7 @@ class PreviewWidget(QWidget):
     """Dibuja el cuadro respetando su relación de aspecto."""
 
     fullscreen_toggled = Signal()
+    picked = Signal(float, float)       # cuentagotas: dónde se hizo clic, de 0 a 1 sobre el cuadro
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -41,6 +42,7 @@ class PreviewWidget(QWidget):
         # espera, pero exportar un cuadro no puede salir con el anterior.
         self._before_grab = None
         self._message = "Importa un video para empezar  ·  Ctrl+I"
+        self._pick_mode = False
 
         self.setMinimumSize(320, 180)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -169,6 +171,42 @@ class PreviewWidget(QWidget):
         width, height = self._canvas
         return compose(width, height, self._layers, self._overlays,
                        self._titles, self._time)
+
+    # --- cuentagotas ------------------------------------------------------
+
+    def set_pick_mode(self, on: bool) -> None:
+        """Con el modo prendido, el próximo clic sobre el cuadro no hace lo de siempre:
+        emite `picked` con su posición y el modo se apaga solo."""
+        self._pick_mode = on
+        self.setCursor(Qt.CrossCursor if on else Qt.ArrowCursor)
+
+    @property
+    def pick_mode(self) -> bool:
+        return self._pick_mode
+
+    def sample_at(self, nx: float, ny: float, radio: int = 2) -> tuple[int, int, int] | None:
+        """El color promedio del cuadro compuesto alrededor de (nx, ny), de 0 a 1."""
+        imagen = self.current_image()
+        if imagen is None or imagen.isNull():
+            return None
+        x = min(imagen.width() - 1, max(0, int(nx * imagen.width())))
+        y = min(imagen.height() - 1, max(0, int(ny * imagen.height())))
+        r = g = b = n = 0
+        for yy in range(max(0, y - radio), min(imagen.height(), y + radio + 1)):
+            for xx in range(max(0, x - radio), min(imagen.width(), x + radio + 1)):
+                c = imagen.pixelColor(xx, yy)
+                r, g, b, n = r + c.red(), g + c.green(), b + c.blue(), n + 1
+        return (r // n, g // n, b // n) if n else None
+
+    def mousePressEvent(self, event) -> None:
+        if self._pick_mode and event.button() == Qt.LeftButton and self._layers:
+            marco = self._fit(self._aspect)
+            if marco.contains(event.position()):
+                self.set_pick_mode(False)
+                self.picked.emit((event.position().x() - marco.left()) / marco.width(),
+                                 (event.position().y() - marco.top()) / marco.height())
+                return
+        super().mousePressEvent(event)
 
     # --- pantalla completa ------------------------------------------------
 
