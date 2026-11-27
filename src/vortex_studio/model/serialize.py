@@ -24,6 +24,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from vortex_studio.model.design_clip import CompClip, clean_overrides
 from vortex_studio.model import keyframes as kf
 from vortex_studio.model.audio_fx import AudioFx
 from vortex_studio.model.chroma import ChromaKey
@@ -60,7 +61,7 @@ from vortex_studio.model.transform import Transform
 FORMAT_VERSION = 6
 EXTENSION = ".vortex"
 
-KINDS = ("clip", "anidada", "multicam", "imagen", "texto", "ajuste")
+KINDS = ("clip", "anidada", "multicam", "imagen", "texto", "ajuste", "diseno")
 TRACK_KINDS = ("video", "audio", "texto")
 MIN_DURATION = 1.0 / 30.0       # lo mínimo que se le deja a un elemento dañado
 
@@ -199,6 +200,10 @@ def item_to_dict(item: Any, base: Path | None = None) -> dict:
             # El LUT viaja con el proyecto igual que el material: relativo si
             # está junto al proyecto.
             data["color"]["lut"] = _write_path(Path(item.color.lut), base)
+    elif isinstance(item, CompClip):
+        # Un clip de composición del modo Diseño. Ver `design/clip.py`.
+        data["tipo"] = "diseno"
+        data["source"] = ""
     elif isinstance(item, ImageOverlay):
         data["tipo"] = "imagen"
         data["source"] = _write_path(item.source, base)
@@ -275,6 +280,12 @@ def item_from_dict(data: dict, base: Path | None = None) -> Any:
             item.chroma = ChromaKey(**_fields(ChromaKey, chroma))
         if isinstance(audio_fx, dict):
             item.audio_fx = AudioFx(**_fields(AudioFx, audio_fx))
+    elif kind == "diseno":
+        data["source"] = Path("")
+        data["overrides"] = clean_overrides(data.get("overrides"))
+        item = CompClip(**_fields(CompClip, data))
+        item.comp_id = str(item.comp_id or "")
+        item.in_point = _number(item.in_point, 0.0, 0.0)
     elif kind == "imagen":
         data["source"] = _read_path(str(data.get("source") or ""), base)
         item = ImageOverlay(**_fields(ImageOverlay, data))
@@ -504,7 +515,18 @@ def project_to_dict(project: Project, base: Path | None = None) -> dict:
         "activa": project.active.id,
         "media": media_to_list(project.media, base),
         "version_base": project.version_base,
+        **_design_to_dict(project),
     }
+
+
+def _design_to_dict(project: Project) -> dict:
+    """Las composiciones del modo Diseño, con sus imágenes. Sin composiciones
+    no se escribe nada: el archivo queda idéntico al de antes."""
+    if not project.comps:
+        return {}
+    from vortex_studio.design.io import pack
+
+    return {"diseno": pack(project.comps)}
 
 
 def project_from_dict(data: dict, base: Path | None = None) -> Project:
@@ -518,6 +540,10 @@ def project_from_dict(data: dict, base: Path | None = None) -> Project:
     project.media = media_from_list(data.get("media", []), base)
     project.active_id = str(data.get("activa") or "")
     project.version_base = str(data.get("version_base") or "")
+    if data.get("diseno"):
+        from vortex_studio.design.io import unpack
+
+        project.comps = unpack(data["diseno"])
     return project
 
 

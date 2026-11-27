@@ -90,10 +90,36 @@ def layer_for(clip, frame, t: float, weight: float, fps: float = 30.0) -> Layer:
     )
 
 
-def overlays_at(sequence, t: float, image_for) -> list:
-    """Imágenes del instante, ya con sus valores animados."""
-    return [(animate.view(o, local_in(o, t)), image_for(o.source))
-            for o in sequence.overlays_at(t)]
+def overlays_at(sequence, t: float, image_for, width: int = 0) -> list:
+    """Imágenes del instante, ya con sus valores animados.
+
+    Un clip de composición (modo Diseño) no trae archivo: su imagen es el
+    cuadro de la composición en su tiempo, pedido al enlace con el ancho en
+    píxeles con que se va a ver (`width` es el del cuadro; 0 = el de la
+    secuencia). Ver `design/link.py`.
+    """
+    salida = []
+    for o in sequence.overlays_at(t):
+        vista = animate.view(o, local_in(o, t))
+        if getattr(o, "comp_id", ""):
+            imagen = comp_image(o, vista, t, width or sequence.width)
+            if imagen is None:
+                continue
+        else:
+            imagen = image_for(o.source)
+        salida.append((vista, imagen))
+    return salida
+
+
+def comp_image(clip, vista, t: float, width: int):
+    """El cuadro de un clip de composición, al tamaño con que se pinta."""
+    from vortex_studio.design import link
+
+    ancho = max(2, int(round(width * max(0.01, min(4.0, vista.scale)))))
+    try:
+        return link.frame(clip.comp_id, clip.comp_time(t), ancho, clip.overrides)
+    except Exception:
+        return None         # una composición dañada no tumba el cuadro entero
 
 
 def titles_at(sequence, t: float) -> list:
@@ -205,7 +231,7 @@ class SequenceRenderer:
         return compose(
             width, height,
             self.layers(t),
-            overlays_at(self.sequence, t, self.image_for),
+            overlays_at(self.sequence, t, self.image_for, width),
             titles_at(self.sequence, t),
             t,
         )

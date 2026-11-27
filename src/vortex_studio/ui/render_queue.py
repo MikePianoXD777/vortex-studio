@@ -121,6 +121,10 @@ class RenderQueue(QObject):
             return any(j.status in (WAITING, RUNNING) for j in self._jobs)
 
     def add(self, job: RenderJob) -> RenderJob:
+        # Las composiciones del modo Diseño, como están ahora: el trabajo las
+        # pinta así aunque se sigan editando. Ver `design/link.py`.
+        from vortex_studio.design import link
+        job.design = link.freeze()
         with self._lock:
             self._jobs.append(job)
             if self._thread is None or not self._thread.is_alive():
@@ -215,6 +219,8 @@ class RenderQueue(QObject):
         from vortex_studio.model.serialize import sequence_from_dict
         from vortex_studio.ui.renderer import SequenceRenderer
 
+        from vortex_studio.design import link
+        link.pin(getattr(job, "design", None))
         secuencia = sequence_from_dict(job.sequence)
         hijas = {ident: sequence_from_dict(datos) for ident, datos in job.nested.items()}
         resolver = hijas.get

@@ -3819,7 +3819,10 @@ class MainWindow(QMainWindow):
         self._showing_cache = None
         self.preview.set_time(t)
         self.preview.set_layers(self._layers_at(t))
-        self.preview.set_overlays(overlays_at(self.sequence, t, self._image_for))
+        # El ancho en pantalla: una composición de Diseño se pinta a ese tamaño.
+        self.preview.set_overlays(overlays_at(
+            self.sequence, t, self._image_for,
+            int(self.preview._fit(self.preview._aspect).width() * self.preview.devicePixelRatioF())))
         self.preview.set_titles(titles_at(self.sequence, t))
         if not self.scopes.isHidden():
             self.scopes.submit(self.scope_image())

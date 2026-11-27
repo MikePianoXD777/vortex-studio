@@ -696,6 +696,12 @@ class Project:
     active_id: str = ""
     # De qué versión guardada salió esta copia. Ver `model/versions.py`.
     version_base: str = ""
+    # Las composiciones del modo Diseño (gráficos animados) que usan los clips
+    # de composición. Ver `design/CONTRATO.md`.
+    comps: list = field(default_factory=list)
+
+    def comp_by_id(self, ident: str):
+        return next((c for c in self.comps if c.id == ident), None) if ident else None
 
     @property
     def active(self) -> Sequence:
