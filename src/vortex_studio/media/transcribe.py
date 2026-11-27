@@ -27,10 +27,11 @@ import hashlib
 import json
 import os
 import re
-import select
+import queue
 import shutil
 import subprocess
 import tempfile
+import threading
 import wave
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -314,22 +315,35 @@ def run_whisper(command: list[str], out_base: Path,
     except OSError as error:
         raise TranscribeUnavailable(f"No se pudo iniciar whisper-cli: {error}") from error
     cola: list[str] = []
+    lineas: queue.Queue = queue.Queue()
+
+    def leer() -> None:
+        # Un hilo aparte: `readline` puede quedarse esperando una línea sin
+        # fin, y con eso Cancelar no se atendería nunca.
+        try:
+            for linea in proceso.stderr:
+                lineas.put(linea)
+        except (OSError, ValueError):
+            pass
+        lineas.put(None)
+
+    lector = threading.Thread(target=leer, name="vortex-whisper-lector", daemon=True)
+    lector.start()
     try:
         while True:
-            listos, _, _ = select.select([proceso.stderr], [], [], 0.2)
-            if listos:
-                linea = proceso.stderr.readline()
-                if not linea:
-                    break
-                cola.append(linea.rstrip())
-                del cola[:-30]
-                m = _PROGRESO.search(linea)
-                if m and progress and not progress(int(m.group(1)), 100):
-                    raise Cancelled()
-            elif proceso.poll() is not None:
-                break
             if cancel and cancel():
-                raise Cancelled()       # cancelar también entre línea y línea
+                raise Cancelled()
+            try:
+                linea = lineas.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if linea is None:
+                break
+            cola.append(linea.rstrip())
+            del cola[:-30]
+            m = _PROGRESO.search(linea)
+            if m and progress and not progress(int(m.group(1)), 100):
+                raise Cancelled()
         proceso.wait()
     except BaseException:
         proceso.kill()

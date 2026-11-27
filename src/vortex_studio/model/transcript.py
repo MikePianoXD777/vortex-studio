@@ -47,6 +47,10 @@ class SeqWord:
     clip: Clip            # el clip de audio de donde sale
     track: str = ""
     index: int = 0        # lugar en la lista ordenada (lo pone `sequence_words`)
+    # Pedazos de la palabra que caen en un clip vecino (cuando el corte entre
+    # dos clips la parte): `[(clip, inicio, fin)]`. Al borrarla se cortan también.
+    spill: list = field(default_factory=list)
+    _file: tuple = field(default=(0.0, 0.0), repr=False)   # tramo de archivo del clip dueño
 
     @property
     def duration(self) -> float:
@@ -88,6 +92,8 @@ def sequence_words(sequence: Sequence, transcripts: dict) -> list[SeqWord]:
     """
     salida: list[SeqWord] = []
     validos = {id(c) for c in transcribable_clips(sequence)}
+    duenos: dict[tuple, list[SeqWord]] = {}
+    restos: list[tuple] = []          # (clave, clip, a, b): lo que sobra fuera del clip dueño
     for pista in sequence.audible_tracks():
         for clip in pista.clips:
             if id(clip) not in validos:
@@ -100,12 +106,23 @@ def sequence_words(sequence: Sequence, transcripts: dict) -> list[SeqWord]:
             i = bisect.bisect_left(tr.starts(), desde - 5.0)    # una palabra no dura 5 s
             while i < len(tr.words) and tr.words[i].start <= hasta + 1e-9:
                 w = tr.words[i]
+                clave = (id(tr), i)
                 i += 1
-                if not (desde <= (w.start + w.end) / 2 < hasta):
-                    continue
                 a = max(file_to_sequence(clip, w.start), clip.start)
                 b = min(file_to_sequence(clip, w.end), clip.end)
-                salida.append(SeqWord(w.text, a, max(b, a), clip, pista.name))
+                if desde <= (w.start + w.end) / 2 < hasta:
+                    nueva = SeqWord(w.text, a, max(b, a), clip, pista.name)
+                    nueva._file = (clip.in_point, hasta)
+                    duenos.setdefault(clave, []).append(nueva)
+                    salida.append(nueva)
+                elif b - a > 0.005:
+                    restos.append((clave, clip, a, b, (desde, hasta)))
+    # La parte de una palabra que cae en el clip de al lado (contiguo en el archivo).
+    for clave, clip, a, b, (desde, hasta) in restos:
+        for dueno in duenos.get(clave, []):
+            d0, d1 = dueno._file
+            if dueno.clip is not clip and (abs(d1 - desde) < 0.05 or abs(hasta - d0) < 0.05):
+                dueno.spill.append((clip, a, b))
     salida.sort(key=lambda w: (w.start, w.track))
     for n, w in enumerate(salida):
         w.index = n
@@ -225,6 +242,9 @@ def word_ranges(words: list[SeqWord], indices, pad: float = 0.06) -> list[tuple]
         a = primera.start - min(pad, max(0.0, hueco_a) / 2)
         b = ultima.end + min(pad, max(0.0, hueco_d) / 2)
         rangos.append((clip, max(a, clip.start), min(b, clip.end)))
+        for k in range(i, j + 1):
+            for vecino, va, vb in words[elegidos[k]].spill:
+                rangos.append((vecino, va, vb))
         i = j + 1
     return rangos
 
@@ -258,9 +278,19 @@ class CutWords(Command):
     removed: float = 0.0
     count: int = 0
     name: str = "Eliminar del texto"
+    blocked: str = ""      # nombre de la pista bloqueada que impidió el corte
 
     def apply(self, sequence: Sequence) -> bool:
-        self.removed, self.count = 0.0, 0
+        self.removed, self.count, self.blocked = 0.0, 0, ""
+        # Si una parte del grupo enlazado (video o audio) está en una pista
+        # bloqueada, `RippleDelete` la saltaría y el resto quedaría desfasado:
+        # mejor no cortar nada.
+        for clip, _, _ in self.ranges:
+            for parte in sequence.with_linked([clip]):
+                pista = sequence.track_of(parte)
+                if pista is not None and pista.locked:
+                    self.blocked = pista.name
+                    return False
         por_clip: dict[int, tuple] = {}
         for clip, a, b in self.ranges:
             por_clip.setdefault(id(clip), (clip, []))[1].append((a, b))

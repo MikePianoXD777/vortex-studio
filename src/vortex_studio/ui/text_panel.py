@@ -75,7 +75,8 @@ class TranscribeWorker(QObject):
     def cancel(self) -> None:
         self._cancel.set()
 
-    def shutdown(self, timeout: float = 5.0) -> None:
+    def shutdown(self, timeout: float = 0.5) -> None:
+        """Cancela y espera lo justo para que muera el proceso de whisper (no congela la ventana)."""
         self._cancel.set()
         if self._thread is not None:
             self._thread.join(timeout)
@@ -394,10 +395,6 @@ class TextDock(QDockWidget):
         else:
             self._timer.stop()
 
-    def closeEvent(self, event) -> None:
-        self.worker.shutdown()
-        super().closeEvent(event)
-
     def _poll(self) -> None:
         if self._signature != self._current_signature():
             self.refresh()
@@ -504,13 +501,15 @@ class TextDock(QDockWidget):
                           modelo, run)
         return True
 
-    def _show_notice(self, texto: str) -> None:
+    def _show_notice(self, texto: str, show: bool = True) -> None:
+        """Aviso en el panel y en la barra. Si el usuario lo cerró mientras trabajaba, no se reabre."""
         self.empty.setText(texto)
         if not self.words:
             self.stack.setCurrentIndex(0)
         self.win.statusBar().showMessage(texto.split(". ")[0] + ".", 8000)
-        self.show()
-        self.raise_()
+        if show:
+            self.show()
+            self.raise_()
 
     def _on_progress(self, fraccion: float, nombre: str) -> None:
         self.progress_bar.setValue(int(fraccion * 100))
@@ -521,7 +520,7 @@ class TextDock(QDockWidget):
         self.refresh()
 
     def _on_failed(self, mensaje: str) -> None:
-        self._show_notice(mensaje)
+        self._show_notice(mensaje, show=False)
 
     def _on_finished(self, cancelado: bool) -> None:
         self.progress_row.hide()
@@ -533,7 +532,7 @@ class TextDock(QDockWidget):
                                              5000)
         elif self.transcripts:
             self._show_notice("No se oyó ninguna palabra en ese audio. Si hay voz, prueba "
-                              "eligiendo el idioma en vez de «Automático».")
+                              "eligiendo el idioma en vez de «Automático».", show=False)
 
     # --- resaltado, clic y búsqueda -------------------------------------------------------
 
@@ -626,7 +625,12 @@ class TextDock(QDockWidget):
             return 0
         comando = tr.CutWords(ranges=ranges, name=nombre)
         if not self.win._run(comando):
-            self.win.statusBar().showMessage("No se pudo cortar: ¿la pista está bloqueada?", 5000)
+            if comando.blocked:
+                self.win.statusBar().showMessage(
+                    f"{comando.blocked} está bloqueada: desbloquéala para cortar video y "
+                    "audio juntos.", 7000)
+            else:
+                self.win.statusBar().showMessage("No se pudo cortar lo seleccionado.", 5000)
             return 0
         self.win._fit_zoom()
         self.refresh()

@@ -248,6 +248,68 @@ def test_cortar_en_pista_bloqueada_no_hace_nada():
     assert s.duration == pytest.approx(7.0)
 
 
+def test_video_bloqueado_con_audio_libre_no_corta_nada():
+    s, v, a, ts = secuencia_con()
+    s.track_named("V1").locked = True
+    palabras = tr.sequence_words(s, ts)
+    comando = tr.CutWords(ranges=tr.word_ranges(palabras, [1, 2]))
+    assert not comando.apply(s)
+    assert comando.blocked == "V1"
+    assert [(c.start, c.duration) for c in s.track_named("A1").clips] == [(0.0, 7.0)]
+    assert [(c.start, c.duration) for c in s.track_named("V1").clips] == [(0.0, 7.0)]
+
+
+def test_audio_bloqueado_con_video_libre_tampoco_corta(ventana, media):
+    ventana.place_media(media["sonoro"])
+    fuente = ventana.sequence.track_named("A1").clips[0].source
+    dock = ventana.text_panel_dock
+    dock.set_transcript(fuente, transcripcion(str(fuente)))
+    ventana.sequence.track_named("V1").locked = True
+    antes = ventana.sequence.duration
+    assert dock.delete_words([1]) == 0
+    assert "V1 está bloqueada" in ventana.statusBar().currentMessage()
+    assert ventana.sequence.duration == pytest.approx(antes)
+
+
+def test_una_palabra_partida_entre_dos_clips_se_corta_en_los_dos():
+    s = Sequence.default()
+    a = s.track_named("A1")
+    a.add(Clip("a.mp4", 0.0, 2.1, in_point=0.0))          # «prueba.» (1.7–2.3) cruza el corte
+    a.add(Clip("a.mp4", 2.1, 3.9, in_point=2.1))
+    ts = {Path("a.mp4"): transcripcion()}
+    palabras = tr.sequence_words(s, ts)
+    prueba = next(w for w in palabras if w.text == "prueba.")
+    assert len(prueba.spill) == 1
+    assert tr.CutWords(ranges=tr.word_ranges(palabras, [prueba.index], pad=0.0)).apply(s)
+    despues = tr.sequence_words(s, ts)
+    assert "prueba." not in [w.text for w in despues]
+    # Nada de la palabra queda sonando: ningún clip cubre archivo 1.7–2.3.
+    cubierto = [(c.in_point, c.in_point + c.duration) for c in s.track_named("A1").clips]
+    assert all(fin <= 1.7 + 1e-6 or ini >= 2.3 - 1e-6 for ini, fin in cubierto)
+
+
+def test_cerrar_el_panel_no_cancela_la_transcripcion(ventana, media, qapp):
+    ventana.place_media(media["sonoro"])
+    dock = ventana.text_panel_dock
+    soltar = threading.Event()
+
+    def lento(ruta, language, user_model, progress, cancel):
+        while not soltar.is_set():
+            if cancel():
+                raise Cancelled()
+            time.sleep(0.01)
+        return transcripcion(str(ruta))
+
+    assert dock.transcribe(run=lento)
+    dock.close()                                     # la X del panel
+    qapp.processEvents()
+    assert dock.isHidden() and dock.worker.busy
+    soltar.set()
+    assert _esperar(qapp, lambda: not dock.worker.busy and dock.words)
+    assert dock.isHidden()                           # terminó y avisó sin reabrirse
+    assert "Transcripción lista" in ventana.statusBar().currentMessage()
+
+
 # --- subtítulos -----------------------------------------------------------------------------------------
 
 def palabras_largas(n=60, paso=0.3):
@@ -535,3 +597,14 @@ def test_cancelar_mata_el_proceso_de_whisper(tono, tmp_path):
     with pytest.raises(Cancelled):
         transcribe.run_whisper(orden, tmp_path / "s", cancel=lambda: time.monotonic() - t0 > 0.3)
     assert time.monotonic() - t0 < 5
+
+
+def test_cancelar_atiende_aunque_el_proceso_no_escriba_nada(tmp_path):
+    script = tmp_path / "mudo.sh"
+    script.write_text("#!/bin/sh\nprintf 'sin salto de linea' >&2\nsleep 30\n")
+    script.chmod(0o755)
+    t0 = time.monotonic()
+    with pytest.raises(Cancelled):
+        transcribe.run_whisper([str(script)], tmp_path / "s",
+                               cancel=lambda: time.monotonic() - t0 > 0.3)
+    assert time.monotonic() - t0 < 3
