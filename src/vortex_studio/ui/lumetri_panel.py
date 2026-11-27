@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from vortex_studio.model.lumetri import (
+    HUE_CURVES,
     BALANCE,
     C_SATURATION,
     TONE,
@@ -193,6 +194,7 @@ class LumetriControls(QObject):
         clave, _t, periodica, fondo, color = CURVES[indice][0:5]
         self._curve_name = clave
         self.curve_editor.periodic = periodica
+        self.curve_editor.flat = clave in HUE_CURVES      # neutra según el modelo
         self.curve_editor.fondo = fondo
         self.curve_editor.color = QColor(color)
         self.curve_editor.set_points(self._lum.curve_points(clave) if self._lum else None)

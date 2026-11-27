@@ -28,7 +28,7 @@ from vortex_studio.model import keyframes as kf
 from vortex_studio.model.audio_fx import AudioFx
 from vortex_studio.model.chroma import ChromaKey
 from vortex_studio.model.color import INPUT_SPACES, ColorAdjust
-from vortex_studio.model.lumetri import Lumetri
+from vortex_studio.model.lumetri import LIMITS, Lumetri
 from vortex_studio.model.plugins import clean_effects
 from vortex_studio.model.curves import Curves
 from vortex_studio.model.mask import Mask
@@ -258,9 +258,14 @@ def _lumetri(raw: dict) -> Lumetri:
             datos[nombre] = _points(valor)
         elif nombre not in ("hsl_on", "hsl_show_mask"):
             try:
-                datos[nombre] = float(valor)
+                numero = float(valor)
             except (TypeError, ValueError):
-                del datos[nombre]
+                numero = float("nan")
+            if not math.isfinite(numero):
+                del datos[nombre]           # NaN o inf: vale el neutro
+                continue
+            lo, hi = LIMITS.get(nombre, (-1e6, 1e6))
+            datos[nombre] = min(hi, max(lo, numero))
     return Lumetri(**datos)
 
 
@@ -270,6 +275,8 @@ def _points(raw) -> list:
         try:
             x, y = float(p[0]), float(p[1])
         except (TypeError, ValueError, IndexError):
+            continue
+        if not (math.isfinite(x) and math.isfinite(y)):
             continue
         salida.append([min(1.0, max(0.0, x)), min(1.0, max(0.0, y))])
     return salida

@@ -193,9 +193,30 @@ class Lumetri:
 
 # --- curvas con puntos ---------------------------------------------------------
 
-def identity_points(periodic: bool) -> list:
-    """Los puntos de una curva neutra: la diagonal, o la recta plana en 0.5."""
-    return [[0.0, 0.5], [1.0, 0.5]] if periodic else [[0.0, 0.0], [1.0, 1.0]]
+def identity_points(flat: bool) -> list:
+    """Los puntos de una curva neutra: la diagonal, o la recta plana en 0.5 (`flat`)."""
+    return [[0.0, 0.5], [1.0, 0.5]] if flat else [[0.0, 0.0], [1.0, 1.0]]
+
+
+def is_flat_curve(nombre: str) -> bool:
+    """Las curvas cuya neutra es la recta en 0.5: las de tono y Luma vs Saturación."""
+    return nombre in HUE_CURVES
+
+
+# Rango de cada campo numérico, para limpiar lo que venga de un archivo.
+LIMITS = {
+    "highlights": (-100, 100), "shadows": (-100, 100), "whites": (-100, 100),
+    "blacks": (-100, 100), "vibrance": (-100, 100), "c_saturation": (0, 200),
+    "tone_sh_hue": (0, 360), "tone_sh_sat": (0, 100), "tone_hi_hue": (0, 360),
+    "tone_hi_sat": (0, 100), "tone_balance": (-100, 100),
+    "hsl_h": (0, 360), "hsl_h_width": (0, 360), "hsl_h_soft": (0, 180),
+    "hsl_s_lo": (0, 100), "hsl_s_hi": (0, 100), "hsl_s_soft": (0, 50),
+    "hsl_l_lo": (0, 100), "hsl_l_hi": (0, 100), "hsl_l_soft": (0, 50),
+    "hsl_temp": (-100, 100), "hsl_tint": (-100, 100), "hsl_sat": (0, 200),
+    "hsl_contrast": (0, 200), "hsl_sharpen": (0, 100), "hsl_blur": (0, 100),
+    **{f"{z}_{c}": (-1, 1) for z in ZONES for c in ("x", "y")},
+    **{f"{z}_lum": (-100, 100) for z in ZONES},
+}
 
 
 def curve_is_neutral(puntos: list, periodic: bool) -> bool:
@@ -323,6 +344,9 @@ def auto_adjust(rgb: np.ndarray) -> dict:
     quedó bien no la mueve.
     """
     a = np.asarray(rgb)
+    if a.ndim != 3 or a.shape[0] == 0 or a.shape[1] == 0:
+        return {"exposure": 0, "contrast": 0, "whites": 0.0, "blacks": 0.0,
+                "shadows": 0.0, "highlights": 0.0}
     paso = max(1, int(math.sqrt(a.shape[0] * a.shape[1] / 40000)))
     a = a[::paso, ::paso, :3].astype(np.float32) / 255.0
     luma = a @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)

@@ -510,3 +510,113 @@ def test_el_monitor_manda_el_clic_del_cuentagotas(ventana):
     QTest.mouseClick(pv, Qt.LeftButton, Qt.NoModifier, QPoint(10, 10))
     assert not visto and pv.pick_mode
     pv.set_pick_mode(False)
+
+
+# --- revisión: estado inicial de los editores, archivos raros, caché ------------------------------
+
+def test_cada_editor_de_curvas_arranca_neutro_segun_el_modelo(qapp):
+    from vortex_studio.ui.lumetri_panel import CURVES, LumetriControls
+
+    ctl = LumetriControls()
+    ctl.set_target(Lumetri())
+    for indice, (clave, *_resto) in enumerate(CURVES):
+        ctl.curve_combo.setCurrentIndex(indice)
+        lum = Lumetri()
+        lum.set_curve_points(clave, ctl.curve_editor.points())
+        assert lum.is_neutral, clave                  # lo que guarda el editor sin tocar nada
+        assert lum.curve_points(clave) == [], clave
+
+
+def test_luma_vs_saturacion_tocada_sin_mover_no_cambia_el_color(qapp):
+    from vortex_studio.ui.lumetri_panel import CURVES, LumetriControls
+
+    ctl = LumetriControls()
+    adj = ColorAdjust()
+    ctl.set_target(adj.lumetri)
+    ctl.curve_combo.setCurrentIndex([c[0] for c in CURVES].index("luma_sat"))
+    ctl.curve_editor.changed.emit()                    # «tocar» sin mover nada
+    assert adj.lumetri.luma_sat == [] and adj.is_neutral
+    assert pixel(adj, (230, 128, 128)) == [230, 128, 128]
+    # y con un punto movido de verdad, sí cambia solo donde se movió
+    ed = ctl.curve_editor
+    ed._puntos[-1][1] = 0.0
+    ed.changed.emit()
+    claro = pixel(adj, (255, 200, 200))
+    assert claro[0] - claro[1] < 30
+
+
+def test_nan_e_infinito_en_el_archivo_no_dejan_el_cuadro_negro():
+    s, _ = _secuencia_con_lumetri()
+    datos = sequence_to_dict(s)
+    for pista in datos["tracks"]:
+        for c in pista.get("clips", []):
+            lum = c["color"]["lumetri"]
+            lum["highlights"] = float("nan")
+            lum["vibrance"] = float("inf")
+            lum["c_saturation"] = 1e9
+            lum["shadows_x"] = -50.0
+            lum["rgb_curves"] = {"m": [[0, 0], [float("nan"), 0.5], [1, float("inf")], [1, 1]]}
+    clip = sequence_from_dict(datos).video_tracks()[-1].clips[0]
+    lum = clip.color.lumetri
+    assert lum.highlights == 0.0 and lum.vibrance == 0.0
+    assert lum.c_saturation == 200 and lum.shadows_x == -1.0
+    assert lum.rgb_curves["m"] == [[0.0, 0.0], [1.0, 1.0]]
+    lum.hsl_show_mask = False                          # (la máscara de la muestra pinta de negro lo gris)
+    salida = correr(clip.color, plano(120, 120, 120))
+    assert salida.min() > 0 and np.isfinite(salida).all()
+
+
+def test_un_acierto_de_cache_no_espera_a_otra_firma():
+    import threading
+    import time
+
+    lum1 = Lumetri(highlights=11.0)
+    lm.files_for(lum1)                                 # ya está en la caché
+    lm._lock.acquire()
+    try:
+        listo = []
+        hilo = threading.Thread(target=lambda: listo.append(lm.files_for(lum1)))
+        # Con el candado tomado por otro, solo un acierto sin escribir nada podría
+        # avanzar... pero el acierto también toma el candado un instante: se libera
+        # enseguida y no debe haber escritura de tablas dentro del candado.
+        hilo.start()
+        time.sleep(0.05)
+    finally:
+        lm._lock.release()
+    hilo.join(5)
+    assert listo and listo[0]["lut3d"]
+
+    # El cálculo de una firma nueva no toma el candado mientras escribe.
+    visto = []
+    original = lm._write
+
+    def espia(nombre, texto):
+        visto.append(lm._lock.locked())
+        return original(nombre, texto)
+
+    lm._write = espia
+    try:
+        lm.files_for(Lumetri(highlights=12.5))
+    finally:
+        lm._write = original
+    assert visto and not any(visto)
+
+
+def test_expulsar_de_la_cache_no_borra_el_archivo_recien_entregado(monkeypatch):
+    import os
+
+    monkeypatch.setattr(lm, "MAX_CACHED", 3)
+    primero = lm.files_for(Lumetri(highlights=1.5))["lut3d"]
+    for i in range(2, 5):                              # lo expulsa de la caché...
+        lm.files_for(Lumetri(highlights=1.5 + i))
+    assert primero not in [v["lut3d"] for v in lm._cache.values()]
+    assert os.path.exists(primero)                     # ...pero el archivo sigue
+    for i in range(5, 12):                             # varias expulsiones después sí se borra
+        lm.files_for(Lumetri(highlights=1.5 + i))
+    assert not os.path.exists(primero)
+
+
+def test_auto_con_imagen_vacia_sale_sin_cambios():
+    for vacia in (np.zeros((0, 0, 3), np.uint8), np.zeros((0, 5, 3), np.uint8), np.zeros((4, 0, 3))):
+        a = auto_adjust(vacia)
+        assert a["exposure"] == 0 and a["contrast"] == 0 and a["whites"] == 0

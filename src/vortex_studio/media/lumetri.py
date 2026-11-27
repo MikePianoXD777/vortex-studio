@@ -31,7 +31,7 @@ import os
 import shutil
 import tempfile
 import threading
-from collections import OrderedDict
+from collections import OrderedDict, deque
 
 import numpy as np
 
@@ -269,6 +269,7 @@ _lock = threading.Lock()
 _dir: str | None = None
 _cache: "OrderedDict[tuple, dict]" = OrderedDict()
 MAX_CACHED = 24
+_expulsadas: "deque[dict]" = deque()
 
 
 def _folder() -> str:
@@ -291,7 +292,12 @@ def _write(nombre: str, texto: str) -> str:
 
 
 def files_for(lum: Lumetri) -> dict:
-    """Las rutas de las tablas de estos ajustes (`lut1d`, `lut3d`, `matte`; None si no hacen falta)."""
+    """Las rutas de las tablas de estos ajustes (`lut1d`, `lut3d`, `matte`; None si no hacen falta).
+
+    Las tablas se calculan y se escriben SIN el candado: el candado solo
+    protege el diccionario, así que un acierto de caché nunca espera a que
+    otro hilo termine de escribir las tablas de otra firma.
+    """
     firma = lum.signature
     with _lock:
         hallado = _cache.get(firma)
@@ -300,28 +306,33 @@ def files_for(lum: Lumetri) -> dict:
             return hallado
     huella = hashlib.sha1(repr(firma).encode()).hexdigest()[:16]
     salida = {"lut1d": None, "lut3d": None, "matte": None}
+    if not lum.rgb_curves_are_neutral:
+        salida["lut1d"] = _write(f"{huella}.1d.cube",
+                                 _cube_text(curves_1d(lum), "LUT_1D_SIZE 256"))
+    if not lum.cube_is_neutral:
+        fino = lum.hsl_on or not lum.hue_curves_are_neutral
+        tam = SIZE_FINE if fino else SIZE
+        salida["lut3d"] = _write(f"{huella}.3d.cube",
+                                 _cube_text(build_cube(lum, tam), f"LUT_3D_SIZE {tam}"))
+        if lum.has_spatial:
+            salida["matte"] = _write(
+                f"{huella}.m.cube",
+                _cube_text(build_cube(lum, tam, mascara=True), f"LUT_3D_SIZE {tam}"))
     with _lock:
-        if not lum.rgb_curves_are_neutral:
-            salida["lut1d"] = _write(f"{huella}.1d.cube",
-                                     _cube_text(curves_1d(lum), "LUT_1D_SIZE 256"))
-        if not lum.cube_is_neutral:
-            fino = lum.hsl_on or not lum.hue_curves_are_neutral
-            tam = SIZE_FINE if fino else SIZE
-            salida["lut3d"] = _write(f"{huella}.3d.cube",
-                                     _cube_text(build_cube(lum, tam), f"LUT_3D_SIZE {tam}"))
-            if lum.has_spatial:
-                salida["matte"] = _write(
-                    f"{huella}.m.cube",
-                    _cube_text(build_cube(lum, tam, mascara=True), f"LUT_3D_SIZE {tam}"))
         _cache[firma] = salida
         while len(_cache) > MAX_CACHED:
-            _, viejo = _cache.popitem(last=False)
-            for ruta in viejo.values():
-                if ruta:
-                    try:
-                        os.remove(ruta)
-                    except OSError:
-                        pass
+            _, expulsada = _cache.popitem(last=False)
+            # No se borra al expulsar: otro hilo puede estar por armar un grafo
+            # con esos archivos. Se borran cuando ya van `MAX_CACHED` expulsiones
+            # detrás (es decir, la caché en disco guarda el doble).
+            _expulsadas.append(expulsada)
+            while len(_expulsadas) > MAX_CACHED:
+                for ruta in _expulsadas.popleft().values():
+                    if ruta and not any(ruta in v.values() for v in _cache.values()):
+                        try:
+                            os.remove(ruta)
+                        except OSError:
+                            pass
     return salida
 
 

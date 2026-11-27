@@ -250,12 +250,16 @@ class PointCurveEditor(QWidget):
 
     HIT = 9.0
 
-    def __init__(self, periodic: bool = False, fondo: str = "plano") -> None:
+    def __init__(self, periodic: bool = False, fondo: str = "plano",
+                 flat: bool | None = None) -> None:
         super().__init__()
         self.periodic = periodic
+        # `flat`: la curva neutra es la recta en 0.5 (las de tono y Luma vs
+        # Saturación) y no la diagonal. Lo manda el modelo, no el dibujo.
+        self.flat = periodic if flat is None else flat
         self.fondo = fondo              # "plano", "tono" o "luma"
         self.color = QColor("#e6e6e6")
-        self._puntos = identity_points(periodic)
+        self._puntos = identity_points(self.flat)
         self._activo = -1
         self.setMinimumHeight(168)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.MinimumExpanding)
@@ -271,7 +275,7 @@ class PointCurveEditor(QWidget):
 
     def set_points(self, puntos: list | None) -> None:
         self._puntos = ([list(map(float, p)) for p in sorted(puntos)] if puntos
-                        else identity_points(self.periodic))
+                        else identity_points(self.flat))
         self._activo = -1
         self.update()
 
@@ -333,7 +337,7 @@ class PointCurveEditor(QWidget):
             p.drawLine(QPointF(c.left(), c.top() + c.height() * f),
                        QPointF(c.right(), c.top() + c.height() * f))
         p.setPen(QPen(QColor("#4a4f57"), 1, Qt.DashLine))
-        if self.periodic:
+        if self.flat:
             p.drawLine(self._to_px(0, 0.5), self._to_px(1, 0.5))
         else:
             p.drawLine(c.bottomLeft(), c.topRight())
