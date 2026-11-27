@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
 from vortex_studio.media.encoder import Cancelled, export_audio, export_video
 from vortex_studio.media.mixer import AudioMixer
 from vortex_studio.media.presets import AUDIO as AUDIO_PRESET
-from vortex_studio.media.presets import output_size
+from vortex_studio.media.presets import encode_args, output_size, supports_parallel
 from vortex_studio.model.media import duration_in
 
 WAITING = "En cola"
@@ -72,6 +72,8 @@ class RenderJob:
     total: int = 1
     error: str = ""
     elapsed: float = 0.0
+    encoder: str = ""               # el codificador que de verdad se usó (h264_nvenc, libx264…)
+    fallback: bool = False          # la tarjeta NVIDIA falló al abrir y se siguió con software
     _cancel: threading.Event = field(default_factory=threading.Event, repr=False)
 
     @property
@@ -235,13 +237,16 @@ class RenderQueue(QObject):
         # de una transición se alargaba más allá del final de su archivo y el
         # archivo exportado sonaba distinto a lo que se oyó al editar.
         clips = secuencia.audio_clips(resolver, lambda ruta: duration_in(job.media, ruta))
+        args = encode_args(job.preset)
         if job.is_audio:
             if not clips:
                 raise RuntimeError("La secuencia no tiene audio que exportar.")
             job.total = max(1, int(round((job.end - job.start) * 1000)))
             export_audio(job.path, AudioMixer(clips, **secuencia.audio_mix_options())
                          .stream(job.start, job.end),
-                         job.end - job.start, avance)
+                         job.end - job.start, avance,
+                         codec=args["codec"], audio_kbps=args["audio_kbps"])
+            job.encoder = args["codec"]
             return
 
         fps = getattr(job.preset, "fps", None) or secuencia.fps
@@ -250,7 +255,7 @@ class RenderQueue(QObject):
         calidad = getattr(job.preset, "quality", None) or job.quality
         sonido = (AudioMixer(clips, **secuencia.audio_mix_options()).stream(job.start, job.end)
                   if job.with_audio and clips else None)
-        if job.parallel:
+        if job.parallel and supports_parallel(job.preset):
             from vortex_studio.media.segments import render_segments
 
             def armador():
@@ -261,8 +266,10 @@ class RenderQueue(QObject):
 
             render_segments(armador, job.path, job.start, job.end, (ancho, alto), fps, calidad,
                             sonido, progress=avance)
+            job.encoder = "libx264"
             return
         renderer = SequenceRenderer(secuencia, dict(job.media), resolve=resolver)
+        info: dict = {}
         try:
             export_video(
                 job.path,
@@ -271,8 +278,11 @@ class RenderQueue(QObject):
                 getattr(job.preset, "quality", None) or job.quality, avance,
                 AudioMixer(clips, **secuencia.audio_mix_options()).stream(job.start, job.end)
                 if job.with_audio and clips else None,
+                info=info, **args,
             )
         finally:
+            job.encoder = info.get("encoder", "")
+            job.fallback = bool(info.get("fallback"))
             renderer.close()
 
 
@@ -312,6 +322,13 @@ class _JobRow(QWidget):
             CANCELLED: "Cancelado",
             FAILED: f"Falló: {job.error}",
         }[job.status]
+        if job.encoder and job.status in (RUNNING, DONE):
+            from vortex_studio.media.codecs import NVENC
+
+            motor = "GPU NVIDIA" if job.encoder in NVENC.values() else "CPU"
+            detalle += f"  ·  {motor}"
+            if job.fallback:
+                detalle += " (la GPU no pudo, se usó el procesador)"
         self._state.setText(detalle)
         self.cancel_button.setEnabled(job.status in (WAITING, RUNNING))
 

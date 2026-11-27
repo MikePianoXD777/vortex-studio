@@ -72,6 +72,40 @@ def image_to_frame(image, width: int, height: int):
     return frame
 
 
+def _abrir_salida(temporal: Path, codec: str, hardware: bool, quality: str,
+                  bitrate_mbps: float | None, rate: Fraction, width: int, height: int,
+                  options: dict | None, audio: Iterator | None, audio_rate: int,
+                  audio_layout: str, audio_kbps: int):
+    """Abre el archivo con el codificador que toca. Devuelve (contenedor, flujo, audio, nombre)."""
+    from vortex_studio.media import codecs
+
+    nombre = codecs.codificador(codec, hardware)
+    cfg = codecs.configurar(nombre, codec, quality, bitrate_mbps, options)
+    container = av.open(str(temporal), mode="w")
+    try:
+        stream = container.add_stream(nombre, rate=rate)
+        stream.width = width
+        stream.height = height
+        stream.pix_fmt = cfg.pix_fmt
+        stream.options = cfg.opciones
+        if cfg.bit_rate:
+            stream.bit_rate = cfg.bit_rate
+        if cfg.etiqueta and temporal.suffix.lower() in (".mp4", ".mov"):
+            try:
+                stream.codec_context.codec_tag = cfg.etiqueta
+            except Exception:       # sin la etiqueta el video sirve igual
+                pass
+        sound = None
+        if audio and codec != codecs.GIF:
+            sound = _AudioWriter(container, audio, audio_rate, audio_layout,
+                                 codec=codecs.audio_codec_for(temporal.suffix),
+                                 kbps=audio_kbps)
+    except BaseException:
+        container.close()
+        raise
+    return container, stream, sound, nombre
+
+
 def export_video(
     path: str | Path,
     frames: Iterator,
@@ -85,11 +119,22 @@ def export_video(
     audio_rate: int = 48000,
     audio_layout: str = "stereo",
     options: dict | None = None,
+    codec: str = "h264",
+    hardware: bool = False,
+    bitrate_mbps: float | None = None,
+    audio_kbps: int = 192,
+    info: dict | None = None,
 ) -> Path:
-    """Codifica los cuadros que entregue `frames` a H.264.
+    """Codifica los cuadros que entregue `frames` con el códec pedido (H.264 por omisión).
 
     `options` se suma a las del codificador; el render por segmentos lo usa
     para codificar sin cuadros B (ver `media/segments.py`).
+
+    `hardware` pide la tarjeta NVIDIA si el códec la tiene y de verdad abre. Si
+    el codificador falla al abrir (sin NVIDIA, driver ocupado, tamaño que no
+    acepta) se vuelve a empezar con el de software, sin que el usuario pierda
+    la exportación. `info` (un dict) recibe `encoder` (el que se usó) y
+    `fallback` (True si hubo que caer a software).
 
     `progress` recibe (hechos, total) y devuelve False para cancelar. Si se
     cancela, el archivo a medias se borra: un video truncado que parece
@@ -97,6 +142,7 @@ def export_video(
     """
     if not HAS_PYAV:
         raise RuntimeError("PyAV no está instalado: no se puede exportar")
+    from vortex_studio.media import codecs
 
     path = Path(path)
     # H.264 necesita dimensiones pares; si son impares, el codificador falla.
@@ -109,54 +155,155 @@ def export_video(
     # medias no debe llevarse el archivo que ya estaba ahí, que bien puede ser
     # la entrega anterior.
     temporal = path.with_name(f"{path.stem}.{os.getpid()}.parte{path.suffix}")
-    container = av.open(str(temporal), mode="w")
-    closed = False
-    try:
-        rate = frame_rate(fps)
-        fps = float(rate)
-        stream = container.add_stream("libx264", rate=rate)
-        stream.width = width
-        stream.height = height
-        stream.pix_fmt = "yuv420p"
-        stream.options = {
-            "crf": str(QUALITY.get(quality, QUALITY[DEFAULT_QUALITY])),
-            "preset": "medium",
-            **(options or {}),
-        }
+    rate = frame_rate(fps)
+    fps = float(rate)
+    if codec == codecs.GIF:
+        if info is not None:
+            info.update(encoder="gif", fallback=False)
+        return _export_gif(path, temporal, iter(frames), total, width, height, rate, progress)
+    cuadros = iter(frames)
+    primero = next(cuadros, None)
+    usar_hw = bool(hardware) and codecs.nvenc_available(codec)
+    if info is not None:
+        info["fallback"] = False
 
-        sound = _AudioWriter(container, audio, audio_rate, audio_layout) if audio else None
+    while True:
+        try:
+            container, stream, sound, nombre = _abrir_salida(
+                temporal, codec, usar_hw, quality, bitrate_mbps, rate, width, height, options,
+                audio, audio_rate, audio_layout, audio_kbps)
+        except Exception:
+            if not usar_hw:
+                raise
+            temporal.unlink(missing_ok=True)       # NVENC no quiso ni abrir el flujo
+            codecs.marcar_nvenc_roto(codec)
+            usar_hw = False
+            if info is not None:
+                info["fallback"] = True
+            continue
+        closed = False
+        try:
+            # El primer cuadro es el que abre de verdad el codificador: si NVENC
+            # no puede, truena aquí y todavía no se ha escrito nada.
+            if primero is not None:
+                try:
+                    for packet in stream.encode(image_to_frame(primero, width, height)):
+                        container.mux(packet)
+                except Exception:
+                    if not (usar_hw and nombre in codecs.NVENC.values()):
+                        raise
+                    container.close()
+                    closed = True
+                    temporal.unlink(missing_ok=True)
+                    codecs.marcar_nvenc_roto(codec)
+                    usar_hw = False
+                    if info is not None:
+                        info["fallback"] = True
+                    continue
+            if info is not None:
+                info["encoder"] = nombre
 
-        for index, image in enumerate(frames):
-            frame = image_to_frame(image, width, height)
-            for packet in stream.encode(frame):
-                container.mux(packet)
-
-            # El audio se va escribiendo al parejo del video en vez de al
-            # final: así el muxer no tiene que retener en memoria todos los
-            # paquetes de imagen esperando a que llegue el sonido.
-            if sound is not None:
-                sound.advance((index + 1) / fps)
-
-            if progress is not None and not progress(index + 1, total):
+            if sound is not None and primero is not None:
+                sound.advance(1 / fps)
+            if progress is not None and primero is not None and not progress(1, total):
                 container.close()
                 closed = True
                 temporal.unlink(missing_ok=True)
                 raise Cancelled()
 
-        if sound is not None:
-            sound.finish()
-        for packet in stream.encode():   # vaciar lo que quede en el buffer
-            container.mux(packet)
+            for index, image in enumerate(cuadros, start=1):
+                frame = image_to_frame(image, width, height)
+                for packet in stream.encode(frame):
+                    container.mux(packet)
+
+                # El audio se va escribiendo al parejo del video en vez de al
+                # final: así el muxer no tiene que retener en memoria todos los
+                # paquetes de imagen esperando a que llegue el sonido.
+                if sound is not None:
+                    sound.advance((index + 1) / fps)
+
+                if progress is not None and not progress(index + 1, total):
+                    container.close()
+                    closed = True
+                    temporal.unlink(missing_ok=True)
+                    raise Cancelled()
+
+            if sound is not None:
+                sound.finish()
+            for packet in stream.encode():   # vaciar lo que quede en el buffer
+                container.mux(packet)
+        except BaseException:
+            if not closed:
+                container.close()
+                closed = True
+            temporal.unlink(missing_ok=True)
+            raise
+        finally:
+            if not closed:
+                container.close()
+        break
+
+    os.replace(temporal, path)
+    return path
+
+
+def _export_gif(path: Path, temporal: Path, cuadros: Iterator, total: int, width: int,
+                height: int, rate: Fraction, progress) -> Path:
+    """GIF animado con una paleta pensada para todo el clip (`palettegen`/`paletteuse`).
+
+    La conversión a 256 colores que hace FFmpeg por su cuenta sale con bandas y
+    ruido; con la paleta calculada sobre todos los cuadros se ve limpio. Cuesta
+    tener los cuadros en el filtro hasta el final, y por eso el GIF es corto y
+    de lado chico (480 px de fábrica).
+    """
+    base = Fraction(1) / rate
+    grafo = av.filter.Graph()
+    entrada = grafo.add_buffer(width=width, height=height, format="rgb24", time_base=base)
+    partir = grafo.add("split")
+    paleta = grafo.add("palettegen", args="stats_mode=diff")
+    pintar = grafo.add("paletteuse", args="dither=bayer:bayer_scale=5")
+    salida_f = grafo.add("buffersink")
+    entrada.link_to(partir)
+    partir.link_to(pintar, 0, 0)
+    partir.link_to(paleta, 1, 0)
+    paleta.link_to(pintar, 0, 1)
+    pintar.link_to(salida_f)
+    grafo.configure()
+
+    contenedor = av.open(str(temporal), mode="w")
+    cerrado = False
+    try:
+        flujo = contenedor.add_stream("gif", rate=rate)
+        flujo.width, flujo.height, flujo.pix_fmt = width, height, "pal8"
+        hechos = 0
+        for imagen in cuadros:
+            cuadro = image_to_frame(imagen, width, height)
+            cuadro.pts, cuadro.time_base = hechos, base
+            grafo.push(cuadro)
+            hechos += 1
+            if progress is not None and not progress(hechos, total):
+                raise Cancelled()
+        grafo.push(None)
+        n = 0
+        while True:
+            try:
+                listo = salida_f.pull()
+            except (av.error.EOFError, av.error.BlockingIOError):
+                break
+            listo.pts, listo.time_base = n, base
+            n += 1
+            for paquete in flujo.encode(listo):
+                contenedor.mux(paquete)
+        for paquete in flujo.encode():
+            contenedor.mux(paquete)
     except BaseException:
-        if not closed:
-            container.close()
-            closed = True
+        contenedor.close()
+        cerrado = True
         temporal.unlink(missing_ok=True)
         raise
     finally:
-        if not closed:
-            container.close()
-
+        if not cerrado:
+            contenedor.close()
     os.replace(temporal, path)
     return path
 
@@ -168,8 +315,10 @@ def export_audio(
     progress: Callable[[int, int], bool] | None = None,
     rate: int = 48000,
     layout: str = "stereo",
+    codec: str = "aac",
+    audio_kbps: int = 192,
 ) -> Path:
-    """Escribe solo el sonido, en AAC dentro de un .m4a.
+    """Escribe solo el sonido: AAC dentro de un .m4a, o WAV sin comprimir.
 
     `progress` recibe milisegundos (hechos, total) y devuelve False para
     cancelar. Igual que con el video: si se cancela, el archivo a medias se
@@ -190,7 +339,8 @@ def export_audio(
     container = av.open(str(temporal), mode="w")
     closed = False
     try:
-        sound = _AudioWriter(container, audio, rate, layout)
+        sound = _AudioWriter(container, audio, rate, layout,
+                             codec="pcm_s16le" if codec == "wav" else "aac", kbps=audio_kbps)
         hecho = 0
         while hecho < total:
             hecho = min(total, hecho + 500)
@@ -227,13 +377,16 @@ class _AudioWriter:
     o mete silencios entre uno y otro.
     """
 
-    def __init__(self, container, source: Iterator, rate: int, layout: str) -> None:
+    def __init__(self, container, source: Iterator, rate: int, layout: str,
+                 codec: str = "aac", kbps: int | None = None) -> None:
         self.container = container
         self.source = source
         self.rate = rate
 
-        self.stream = container.add_stream("aac", rate=rate)
+        self.stream = container.add_stream(codec, rate=rate)
         self.stream.layout = layout
+        if kbps and codec == "aac":
+            self.stream.bit_rate = int(kbps) * 1000
 
         self._fifo = AudioFifo()
         self._written = 0          # muestras ya codificadas

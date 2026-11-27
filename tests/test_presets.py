@@ -30,7 +30,8 @@ def info(path):
 # --- la cuenta de tamaños -------------------------------------------------
 
 def test_hay_los_cuatro_presets():
-    assert [p.name for p in PRESETS] == [
+    """Los cuatro de siempre siguen primero y en su orden; los de Media Encoder van después."""
+    assert [p.name for p in PRESETS][:4] == [
         "Tamaño de la secuencia", "H.264 1080p", "H.264 4K", "Solo audio (AAC)"]
     assert DEFAULT is SECUENCIA
 

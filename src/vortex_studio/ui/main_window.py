@@ -41,17 +41,11 @@ from vortex_studio.media.frameserver import READ_AHEAD, FrameJob, FrameServer
 from vortex_studio.media.pool import SourcePool
 
 from vortex_studio.media.mixer import AudioMixer
-from vortex_studio.media.encoder import QUALITY, Cancelled, export_audio, export_video
+from vortex_studio.media.encoder import Cancelled, export_audio, export_video
 from vortex_studio.media.presets import AUDIO as AUDIO_PRESET
 from vortex_studio.media.presets import DEFAULT as DEFAULT_PRESET
-from vortex_studio.media.presets import (
-    PRESETS,
-    all_presets,
-    by_name,
-    delete_user_preset,
-    output_size,
-    save_user_preset,
-)
+from vortex_studio.media.presets import encode_args, output_size, supports_parallel
+from vortex_studio.ui.export_dialog import ExportDialog
 from vortex_studio.model import (
     ANCHORS,
     AUDIO_MODES,
@@ -1876,7 +1870,8 @@ class MainWindow(QMainWindow):
             return
 
         start, end = self._range()
-        options = ExportDialog(self, start, end, self.sequence)
+        options = ExportDialog(self, start, end, self.sequence,
+                               default_path=self._default_export_path())
         if options.exec() != QDialog.Accepted:
             return
 
@@ -1886,13 +1881,18 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("No hay audio que exportar.", 5000)
             return
 
-        nombre = self._path.stem if self._path else ("audio" if solo_audio else "video")
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Exportar audio" if solo_audio else "Exportar video",
-            f"{nombre}{preset.extension}",
-            AUDIO_OUT_FILTER if solo_audio else VIDEO_OUT_FILTER)
-        if not path:
-            return
+        # «Nombre de salida» del diálogo, como en Premiere; si se dejó vacío se pregunta aquí.
+        path = options.output_path()
+        if path is None:
+            nombre = self._path.stem if self._path else ("audio" if solo_audio else "video")
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Exportar audio" if solo_audio else "Exportar video",
+                f"{nombre}{preset.extension}", output_filter(preset.extension))
+            if not path:
+                return
+            confirmar = False
+        else:
+            confirmar = True
 
         destino = _con_extension(Path(path), preset.extension)
         if self._media_in_use(destino):
@@ -1901,9 +1901,21 @@ class MainWindow(QMainWindow):
                 f"«{destino.name}» es material de esta secuencia. Exportar encima lo "
                 f"destruiría y la exportación saldría dañada.\n\nElige otro nombre.")
             return
+        if confirmar and destino.exists() and QMessageBox.question(
+                self, "Reemplazar archivo",
+                f"«{destino.name}» ya existe en esa carpeta. ¿Reemplazarlo?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
         self.queue_export(destino, start, end,
                           options.quality(), options.with_audio(), preset,
                           parallel=options.parallel())
+
+    def _default_export_path(self) -> Path:
+        """Dónde propone Exportar guardar: junto al proyecto, o en Videos si aún no se guarda."""
+        if self._path:
+            return Path(self._path).with_suffix(".mp4")
+        videos = Path.home() / "Videos"
+        return (videos if videos.is_dir() else Path.home()) / "video.mp4"
 
     def _media_in_use(self, destino: Path) -> bool:
         """¿Ese archivo es material de algún clip del proyecto?"""
@@ -1938,7 +1950,7 @@ class MainWindow(QMainWindow):
                                 if s is not self.sequence},
                         media=dict(self.project.media), start=start, end=end,
                         preset=preset, quality=quality, with_audio=with_audio,
-                        parallel=parallel and preset.kind != AUDIO_PRESET)
+                        parallel=parallel and supports_parallel(preset))
         self.render_queue.add(job)
         self.queue_panel.show()
         self.statusBar().showMessage(
@@ -1953,7 +1965,7 @@ class MainWindow(QMainWindow):
         if not marker_ranges(self.sequence, inicio, fin):
             self.statusBar().showMessage("Pon marcadores (M) donde empieza cada parte.", 5000)
             return
-        opciones = ExportDialog(self, inicio, fin, self.sequence)
+        opciones = ExportDialog(self, inicio, fin, self.sequence, by_markers=True)
         if opciones.exec() != QDialog.Accepted:
             return
         carpeta = QFileDialog.getExistingDirectory(self, "Carpeta para los tramos")
@@ -2065,9 +2077,9 @@ class MainWindow(QMainWindow):
                     quality: str, with_audio: bool, preset=DEFAULT_PRESET) -> bool:
         """Exporta con el preset elegido. Devuelve si el archivo quedó hecho."""
         if preset.kind == AUDIO_PRESET:
-            return self._run_audio_export(path, start, end)
+            return self._run_audio_export(path, start, end, preset)
 
-        fps = self.sequence.fps
+        fps = preset.fps or self.sequence.fps
         total = max(1, int(round((end - start) * fps)))
         ancho, alto = output_size(preset, self.sequence.width, self.sequence.height)
 
@@ -2096,6 +2108,7 @@ class MainWindow(QMainWindow):
                 AudioMixer(self._audio_clips(), **self.sequence.audio_mix_options())
                 .stream(start, end)
                 if with_audio and self._audio_clips() else None,
+                **encode_args(preset),
             )
         except Cancelled:
             dialog.close()
@@ -2116,7 +2129,8 @@ class MainWindow(QMainWindow):
             f"{(end - start):.1f} s  ·  {sonido}", 10000)
         return True
 
-    def _run_audio_export(self, path: Path, start: float, end: float) -> bool:
+    def _run_audio_export(self, path: Path, start: float, end: float,
+                          preset=DEFAULT_PRESET) -> bool:
         if not self._audio_clips():
             self.statusBar().showMessage("No hay audio que exportar.", 5000)
             return False
@@ -2136,7 +2150,8 @@ class MainWindow(QMainWindow):
         try:
             export_audio(path, AudioMixer(self._audio_clips(), **self.sequence.audio_mix_options())
                          .stream(start, end),
-                         end - start, report)
+                         end - start, report, codec=encode_args(preset)["codec"],
+                         audio_kbps=encode_args(preset)["audio_kbps"])
         except Cancelled:
             dialog.close()
             return False
@@ -4124,6 +4139,13 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
 
+def output_filter(extension: str) -> str:
+    """«Video MP4 (*.mp4)»: el filtro del diálogo de guardar para ese formato."""
+    from vortex_studio.media.codecs import FORMATOS
+
+    return f"{FORMATOS.get(extension.lower(), extension.upper())} (*{extension.lower()})"
+
+
 def _con_extension(path: Path, extension: str) -> Path:
     """Le pone la extensión sin comerse el nombre.
 
@@ -4140,179 +4162,3 @@ def open_error_text(error) -> str:
         return ("El archivo parece incompleto o dañado; pasa cuando una descarga se "
                 "cortó. Vuelve a bajarlo o revisa que abra en otro reproductor.")
     return texto
-
-
-class ExportDialog(QDialog):
-    """Qué se va a exportar, con qué preset y qué calidad, antes de pedir el archivo."""
-
-    FPS_CHOICES = (None, 24.0, 25.0, 30.0, 50.0, 60.0)
-
-    def __init__(self, parent, start: float, end: float, sequence) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Exportar")
-        self.setMinimumWidth(400)
-        self._sequence = sequence
-
-        marked = (start, end) != (0.0, sequence.duration)
-        rango = (f"{timecode(start, sequence.fps)} → {timecode(end, sequence.fps)}"
-                 f"{'   (entre las marcas)' if marked else ''}")
-
-        self._preset = QComboBox()
-        self._fill_presets(DEFAULT_PRESET.name)
-
-        self._descripcion = QLabel()
-        self._descripcion.setWordWrap(True)
-        self._descripcion.setStyleSheet("color:#7d838c; font-size:11px;")
-
-        self._size = QLabel()
-
-        self._quality = QComboBox()
-        self._quality.addItems(QUALITY.keys())
-        self._quality.setCurrentText("Normal")
-
-        self._fps = QComboBox()
-        for valor in self.FPS_CHOICES:
-            self._fps.addItem(f"Los de la secuencia ({sequence.fps:g})" if valor is None
-                              else f"{valor:g}", valor)
-
-        pistas = sum(len(t.clips) for t in sequence.audio_tracks())
-        self._hay_audio = pistas > 0
-        self._audio = QCheckBox(f"Incluir audio ({pistas} clip{'s' if pistas != 1 else ''})")
-        self._audio.setChecked(self._hay_audio)
-        self._audio.setEnabled(self._hay_audio)
-
-        from vortex_studio.media.segments import default_workers
-
-        self._parallel = QCheckBox(f"Render en paralelo ({default_workers()} segmentos a la vez)")
-        self._parallel.setToolTip("Parte el video en segmentos, los exporta a la vez en varios "
-                                  "núcleos y los une sin volver a codificar")
-
-        self._preset_name = QLineEdit()
-        self._preset_name.setPlaceholderText("Nombre para guardar estos ajustes")
-        self._save_preset = QPushButton("Guardar preset")
-        self._save_preset.clicked.connect(lambda: self.save_current_as(self._preset_name.text()))
-        self._delete_preset = QPushButton("Borrar")
-        self._delete_preset.clicked.connect(self.delete_current)
-        self._preset_msg = QLabel("")
-        self._preset_msg.setStyleSheet("color:#7d838c; font-size:10px;")
-        fila = QHBoxLayout()
-        fila.addWidget(self._preset_name, 1)
-        fila.addWidget(self._save_preset)
-        fila.addWidget(self._delete_preset)
-
-        form = QFormLayout()
-        form.addRow("Preset:", self._preset)
-        form.addRow("", self._descripcion)
-        form.addRow("Tramo:", QLabel(rango))
-        form.addRow("Duración:", QLabel(f"{end - start:.2f} s"))
-        form.addRow("Tamaño:", self._size)
-        form.addRow("Cuadros por segundo:", self._fps)
-        form.addRow("Calidad:", self._quality)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Ok).setText("Exportar")
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        self._ok = buttons.button(QDialogButtonBox.Ok)
-
-        layout = QVBoxLayout(self)
-        layout.addLayout(form)
-        layout.addWidget(self._audio)
-        layout.addWidget(self._parallel)
-        layout.addLayout(fila)
-        layout.addWidget(self._preset_msg)
-        layout.addWidget(buttons)
-
-        self._preset.currentTextChanged.connect(self._preset_changed)
-        self._preset_changed(self._preset.currentText())
-
-    def _fill_presets(self, elegido: str) -> None:
-        self._preset.blockSignals(True)
-        self._preset.clear()
-        self._preset.addItems([p.name for p in all_presets()])
-        self._preset.setCurrentText(elegido)
-        self._preset.blockSignals(False)
-
-    def _preset_changed(self, nombre: str) -> None:
-        """Lo que no aplica al preset se apaga, en vez de ignorarse en silencio."""
-        preset = by_name(nombre)
-        self._descripcion.setText(preset.description)
-        self._delete_preset.setEnabled(preset.user)
-        if preset.quality:
-            self._quality.setCurrentText(preset.quality)
-        indice = self._fps.findData(preset.fps)
-        self._fps.setCurrentIndex(indice if indice >= 0 else 0)
-
-        if preset.kind == AUDIO_PRESET:
-            self._size.setText("solo audio")
-            self._quality.setEnabled(False)
-            self._fps.setEnabled(False)
-            self._audio.setChecked(self._hay_audio)
-            self._audio.setEnabled(False)
-            self._parallel.setEnabled(False)
-            self._ok.setEnabled(self._hay_audio)
-            if not self._hay_audio:
-                self._descripcion.setText("La secuencia no tiene audio que exportar.")
-        else:
-            ancho, alto = output_size(preset, self._sequence.width, self._sequence.height)
-            self._size.setText(f"{ancho} × {alto}")
-            self._quality.setEnabled(True)
-            self._fps.setEnabled(True)
-            self._audio.setEnabled(self._hay_audio)
-            self._parallel.setEnabled(True)
-            self._ok.setEnabled(True)
-
-    def save_current_as(self, nombre: str):
-        """Guarda preset, calidad y cuadros por segundo con ese nombre."""
-        from dataclasses import replace
-
-        base = by_name(self._preset.currentText())
-        try:
-            nuevo = save_user_preset(replace(base, name=nombre.strip(), quality=self.quality(),
-                                             fps=self.fps(), description="Preset propio."))
-        except ValueError as error:
-            self._preset_msg.setText(str(error))
-            return None
-        self._fill_presets(nuevo.name)
-        self._preset_changed(nuevo.name)
-        self._preset_msg.setText(f"Guardado «{nuevo.name}».")
-        return nuevo
-
-    def delete_current(self) -> bool:
-        nombre = self._preset.currentText()
-        if QMessageBox.question(self, "Borrar preset",
-                                f"¿Borrar el preset «{nombre}»? No se puede deshacer.",
-                                QMessageBox.Yes | QMessageBox.No,
-                                QMessageBox.No) != QMessageBox.Yes:
-            return False
-        if not delete_user_preset(nombre):
-            return False
-        self._fill_presets(DEFAULT_PRESET.name)
-        self._preset_changed(DEFAULT_PRESET.name)
-        self._preset_msg.setText(f"Borrado «{nombre}».")
-        return True
-
-    def preset(self):
-        """El preset elegido, tal cual está guardado."""
-        return by_name(self._preset.currentText())
-
-    def export_preset(self):
-        """El preset con los cuadros por segundo y la calidad que quedaron en el diálogo."""
-        from dataclasses import replace
-
-        elegido = self.preset()
-        if elegido.kind == AUDIO_PRESET:
-            return elegido
-        return replace(elegido, fps=self.fps(), quality=self.quality())
-
-    def quality(self) -> str:
-        return self._quality.currentText()
-
-    def fps(self) -> float | None:
-        return self._fps.currentData()
-
-    def with_audio(self) -> bool:
-        return self._audio.isChecked()
-
-    def parallel(self) -> bool:
-        return self._parallel.isEnabled() and self._parallel.isChecked()
