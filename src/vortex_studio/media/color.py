@@ -158,7 +158,7 @@ class ColorProcessor:
             previous = source
 
         if not adjust.is_neutral:
-            previous = self._color_chain(graph, previous, adjust)
+            previous = self._color_chain(graph, previous, adjust, frame.height)
 
         if alfa is not None:
             juntar = graph.add("alphamerge")
@@ -172,7 +172,7 @@ class ColorProcessor:
         graph.configure()
         self._graph = graph
 
-    def _color_chain(self, graph, previous, adjust: ColorAdjust):
+    def _color_chain(self, graph, previous, adjust: ColorAdjust, height: int = 1080):
         expresiones = {
             canal: _channel_expression(
                 adjust.brightness_offset, adjust.contrast_factor, adjust.gamma_value,
@@ -182,11 +182,15 @@ class ColorProcessor:
 
         calor = adjust.warmth
         tinte = adjust.tint / 400.0
-        chain = [
-            graph.add("format", "rgb24"),
-            graph.add("lutrgb", f"r={expresiones['r']}:g={expresiones['g']}:b={expresiones['b']}"),
-            graph.add("hue", f"s={adjust.saturation_factor:.4f}"),
-        ]
+        chain = [graph.add("format", "rgb24")]
+        # Con puro Lumetri (o puro LUT, viñeta o efectos) no se monta lutrgb ni
+        # `hue`: este último pasa la imagen por YUV y la regresa, y eso solo ya
+        # mueve los colores uno o dos niveles aunque no corrija nada.
+        if not adjust.base_is_neutral:
+            chain.append(graph.add(
+                "lutrgb", f"r={expresiones['r']}:g={expresiones['g']}:b={expresiones['b']}"))
+        if adjust.saturation != 100:
+            chain.append(graph.add("hue", f"s={adjust.saturation_factor:.4f}"))
         if abs(calor) > 1e-6 or abs(tinte) > 1e-6:
             # `colorchannelmixer` y no `colorbalance`: este último pesa por
             # zonas de luminancia y deja intacto el gris medio exacto, así
@@ -209,6 +213,13 @@ class ColorProcessor:
         for node in chain:
             previous.link_to(node)
             previous = node
+
+        # Lumetri: altas luces, sombras, ruedas, curvas con puntos, HSL... Va
+        # en una tabla 3D (y una 1D) que FFmpeg aplica en C; ver `lumetri.py`.
+        if not adjust.lumetri.is_neutral:
+            from vortex_studio.media import lumetri
+
+            previous = lumetri.add_to_graph(graph, previous, adjust.lumetri, height)
 
         # El LUT va después de la corrección, como en DaVinci: se corrige la
         # toma y el LUT le pone el look encima. Con intensidad menor al 100 %

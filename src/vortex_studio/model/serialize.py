@@ -29,6 +29,7 @@ from vortex_studio.model.audio_essential import EssentialSound
 from vortex_studio.model.audio_fx import AudioFx
 from vortex_studio.model.chroma import ChromaKey
 from vortex_studio.model.color import INPUT_SPACES, ColorAdjust
+from vortex_studio.model.lumetri import LIMITS, Lumetri
 from vortex_studio.model.plugins import clean_effects
 from vortex_studio.model.curves import Curves
 from vortex_studio.model.mask import Mask
@@ -227,15 +228,59 @@ def _color(raw: dict | None, base: Path | None = None) -> ColorAdjust | None:
         return None
     raw = dict(raw)
     curva = raw.pop("curves", None)
+    lumetri = raw.pop("lumetri", None)
     if raw.get("lut"):
         raw["lut"] = str(_read_path(str(raw["lut"]), base))
     adjust = ColorAdjust(**_fields(ColorAdjust, raw))
     if curva:
         adjust.curves = Curves(**_fields(Curves, curva))
+    if isinstance(lumetri, dict):
+        adjust.lumetri = _lumetri(lumetri)
     adjust.effects = clean_effects(adjust.effects)
     if adjust.input_space not in INPUT_SPACES:
         adjust.input_space = ""
     return adjust
+
+
+def _lumetri(raw: dict) -> Lumetri:
+    """Reconstruye Lumetri; lo que falte o venga raro se queda en su neutro."""
+    datos = _fields(Lumetri, raw)
+    for nombre in ("hsl_on", "hsl_show_mask"):
+        if nombre in datos:
+            datos[nombre] = bool(datos[nombre])
+    for nombre, valor in list(datos.items()):
+        if nombre == "rgb_curves":
+            limpio = {}
+            for k, pts in (valor.items() if isinstance(valor, dict) else []):
+                if k in ("m", "r", "g", "b"):
+                    limpio[k] = _points(pts)
+            datos[nombre] = limpio
+        elif nombre in ("hue_sat", "hue_hue", "hue_lum", "luma_sat"):
+            datos[nombre] = _points(valor)
+        elif nombre not in ("hsl_on", "hsl_show_mask"):
+            try:
+                numero = float(valor)
+            except (TypeError, ValueError):
+                numero = float("nan")
+            if not math.isfinite(numero):
+                del datos[nombre]           # NaN o inf: vale el neutro
+                continue
+            lo, hi = LIMITS.get(nombre, (-1e6, 1e6))
+            datos[nombre] = min(hi, max(lo, numero))
+    return Lumetri(**datos)
+
+
+def _points(raw) -> list:
+    salida = []
+    for p in raw if isinstance(raw, (list, tuple)) else []:
+        try:
+            x, y = float(p[0]), float(p[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if not (math.isfinite(x) and math.isfinite(y)):
+            continue
+        salida.append([min(1.0, max(0.0, x)), min(1.0, max(0.0, y))])
+    return salida
 
 
 def item_from_dict(data: dict, base: Path | None = None) -> Any:

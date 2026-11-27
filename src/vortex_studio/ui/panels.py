@@ -87,6 +87,7 @@ from vortex_studio.model.project import (
 )
 from vortex_studio.model.transform import CORNERS, TILT
 from vortex_studio.ui import theme
+from vortex_studio.ui.lumetri_panel import LumetriControls
 from vortex_studio.ui.widgets import (
     Collapsible,
     CurveView,
@@ -173,6 +174,8 @@ class ColorPanel(Page):
     """Corrección de color del clip que está bajo el playhead."""
 
     changed = Signal()
+    pick_requested = Signal(str)        # «wb» o «hsl»: el próximo clic en el monitor elige
+    auto_requested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -253,8 +256,22 @@ class ColorPanel(Page):
         reset = QPushButton("Restablecer todo")
         reset.clicked.connect(self._reset)
 
+        # Lumetri: los controles nuevos viven en `lumetri_panel.py`; aquí solo
+        # se acomodan en las secciones plegables, junto a lo que ya había.
+        self._lum = LumetriControls()
+        self._lum.changed.connect(self.changed.emit)
+        self._lum.pick_requested.connect(self.pick_requested.emit)
+        self._wb_pick = QPushButton("Cuentagotas de balance de blancos")
+        self._wb_pick.setToolTip("Clic aquí y luego clic en el monitor sobre algo que "
+                                 "debería ser blanco o gris")
+        self._wb_pick.clicked.connect(lambda: self.pick_requested.emit("wb"))
+        self._auto = QPushButton("Auto")
+        self._auto.setToolTip("Ajusta exposición, contraste, blancos, negros, sombras y "
+                              "luces mirando la imagen")
+        self._auto.clicked.connect(self.auto_requested.emit)
+
         self._curve_group = Collapsible(
-            "Curva", self._graph, self._curve_look,
+            "Curva rápida (5 puntos)", self._graph, self._curve_look,
             *self._curve_rows.values())
         self._lgg_group = Collapsible("Lift · Gamma · Gain", *self._lgg.values())
         botones_lut = QHBoxLayout()
@@ -262,17 +279,24 @@ class ColorPanel(Page):
         botones_lut.addWidget(self._lut_clear)
         self._lut_group = Collapsible("LUT", self._lut_name, botones_lut, self._lut_intensity)
 
+        self._sec_basic = Collapsible(
+            "Básica", self._wb_pick, self._temperature, self._tint,
+            self._exposure, self._contrast, *self._lum.basic_rows,
+            self._saturation, self._brightness, self._gamma,
+            self._auto, abierto=True)
+        self._sec_creative = Collapsible("Creativa", *self._lum.creative_rows, self._lut_group)
+        self._sec_curves = Collapsible("Curvas", self._lum.curves_widget, self._curve_group)
+        self._sec_wheels = Collapsible("Ruedas de color", self._lum.wheels_widget,
+                                       self._lgg_group)
+        self._sec_hsl = Collapsible("HSL secundario", self._lum.hsl_widget)
+        self._sec_vignette = Collapsible("Viñeta", self._vignette)
+
         self._set_content(column(
             self._target,
             section("Look"), self._look,
             self._space_group,
-            section("Ajustes"),
-            self._exposure, self._brightness, self._contrast, self._saturation,
-            self._gamma, self._temperature, self._tint,
-            self._curve_group,
-            self._lgg_group,
-            self._lut_group,
-            section("Viñeta"), self._vignette,
+            self._sec_basic, self._sec_creative, self._sec_curves, self._sec_wheels,
+            self._sec_hsl, self._sec_vignette,
             reset,
             None,
         ))
@@ -300,6 +324,14 @@ class ColorPanel(Page):
         for row in self._rows():
             row.setEnabled(adjust is not None)
         self._look.setEnabled(adjust is not None)
+        self._wb_pick.setEnabled(adjust is not None)
+        self._auto.setEnabled(adjust is not None)
+        self._lum.set_target(adjust.lumetri if adjust is not None else None)
+        for clave, seccion in (("basic", self._sec_basic), ("creative", self._sec_creative),
+                               ("curves", self._sec_curves), ("wheels", self._sec_wheels),
+                               ("hsl", self._sec_hsl)):
+            if self._lum.open_sections().get(clave):
+                seccion.abrir()
 
         self._curve_look.setEnabled(adjust is not None)
         self.space.setEnabled(adjust is not None)
@@ -350,6 +382,45 @@ class ColorPanel(Page):
             setattr(self._adjust, campo, row.value())
         self._adjust.lut_intensity = self._lut_intensity.value()
         self._graph.set_curves(self._adjust.curves)
+        self.changed.emit()
+
+    def apply_pick(self, kind: str, rgb: tuple) -> None:
+        """El resultado de un clic del cuentagotas en el monitor: `rgb` es el color elegido.
+
+        «wb»: temperatura y tinte que dejan neutro ese color; se SUMAN a los que
+        ya hay, porque el color se leyó en la imagen ya corregida (un segundo
+        clic afina lo que falte). «hsl»: pone el calificador alrededor del color.
+        """
+        if self._adjust is None:
+            return
+        if kind == "wb":
+            from vortex_studio.model.lumetri import white_balance_from_rgb
+
+            dt, dn = white_balance_from_rgb(*rgb)
+            self._adjust.temperature = max(-100, min(100, self._adjust.temperature + dt))
+            self._adjust.tint = max(-100, min(100, self._adjust.tint + dn))
+            self._temperature.set_value(self._adjust.temperature)
+            self._tint.set_value(self._adjust.tint)
+            self.changed.emit()
+        elif kind == "hsl":
+            from vortex_studio.model.lumetri import hsl_pick
+
+            self._lum.apply_hsl_pick(hsl_pick(*rgb))
+            self._sec_hsl.abrir()
+
+    def apply_auto(self, imagen) -> None:
+        """El botón Auto: `imagen` es el cuadro actual (arreglo RGB uint8)."""
+        if self._adjust is None:
+            return
+        from vortex_studio.model.lumetri import auto_adjust
+
+        a = auto_adjust(imagen)
+        ajuste, lum = self._adjust, self._adjust.lumetri
+        ajuste.exposure = max(-300, min(300, ajuste.exposure + a["exposure"]))
+        ajuste.contrast = max(0, min(200, ajuste.contrast + a["contrast"]))
+        for campo in ("whites", "blacks", "shadows", "highlights"):
+            setattr(lum, campo, max(-100.0, min(100.0, getattr(lum, campo) + a[campo])))
+        self.set_target(ajuste, self._target.text().removeprefix("Clip: "))
         self.changed.emit()
 
     def _show_space(self) -> None:

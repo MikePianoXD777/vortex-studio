@@ -957,6 +957,9 @@ class MainWindow(PremiereEditMixin, QMainWindow):
             lambda path, error: self.statusBar().showMessage(
                 f"No se pudo crear el proxy de {Path(path).name}: {error}", 8000))
         self.color_panel.changed.connect(self._color_changed)
+        self.color_panel.pick_requested.connect(self._start_color_pick)
+        self.color_panel.auto_requested.connect(self._auto_color)
+        self.preview.picked.connect(self._color_picked)
         self.image_panel.changed.connect(self._image_changed)
         self.clip_panel.changed.connect(lambda: self._schedule("Ajustar clip"))
         self.clip_panel.committed.connect(self._clip_committed)
@@ -3746,6 +3749,28 @@ class MainWindow(PremiereEditMixin, QMainWindow):
 
     def _color_changed(self) -> None:
         self._schedule("Corregir color")
+
+    # Cuentagotas y Auto de Lumetri: el panel pide, el monitor da el color.
+    def _start_color_pick(self, tipo: str) -> None:
+        self._pick_kind = tipo
+        self.preview.set_pick_mode(True)
+
+    def _color_picked(self, nx: float, ny: float) -> None:
+        color = self.preview.sample_at(nx, ny)
+        if color is not None:
+            self.color_panel.apply_pick(getattr(self, "_pick_kind", "wb"), color)
+
+    def _auto_color(self) -> None:
+        import numpy as np
+
+        imagen = self.preview.current_image()
+        if imagen is None or imagen.isNull():
+            return
+        imagen = imagen.convertToFormat(imagen.Format.Format_RGB888)
+        ancho, alto = imagen.width(), imagen.height()
+        crudo = np.frombuffer(imagen.constBits(), dtype=np.uint8).reshape(
+            alto, imagen.bytesPerLine())[:, :ancho * 3].reshape(alto, ancho, 3)
+        self.color_panel.apply_auto(crudo.copy())
 
     def _clip_committed(self, etiqueta: str) -> None:
         """Los cambios pesados del panel de clip: velocidad y transición."""
