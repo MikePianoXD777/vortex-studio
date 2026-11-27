@@ -28,6 +28,7 @@ from vortex_studio.ui import theme
 
 VIDEO = "video"
 FOTOS = "fotos"
+DISENO = "diseno"
 
 CARD_W, CARD_H = 226, 252
 
@@ -168,6 +169,23 @@ class ModeCard(QWidget):
             play.lineTo(-6, 9)
             play.closeSubpath()
             painter.drawPath(play)
+        elif self.mode == DISENO:
+            # Gráficos animados: una curva de animación con sus dos keyframes.
+            painter.drawRoundedRect(QRectF(-32, -24, 64, 48), 4, 4)
+            curva = QPainterPath()
+            curva.moveTo(-20, 12)
+            curva.cubicTo(-2, 12, -4, -12, 20, -12)
+            painter.drawPath(curva)
+            painter.setBrush(color)
+            painter.setPen(Qt.NoPen)
+            for x, y in ((-20, 12), (20, -12)):
+                rombo = QPainterPath()
+                rombo.moveTo(x, y - 5)
+                rombo.lineTo(x + 5, y)
+                rombo.lineTo(x, y + 5)
+                rombo.lineTo(x - 5, y)
+                rombo.closeSubpath()
+                painter.drawPath(rombo)
         else:
             # Foto: marco, sol y montaña.
             painter.drawRoundedRect(QRectF(-32, -24, 64, 48), 4, 4)
@@ -217,7 +235,7 @@ class Launcher(QDialog):
         self.choice: str | None = None
 
         self.setWindowTitle("Vortex Studio")
-        self.setFixedSize(560, 470)
+        self.setFixedSize(800, 470)      # tres tarjetas: Video, Fotos y Diseño
         self.setStyleSheet(f"QDialog {{ background: {BG.name()}; }}")
 
         layout = QVBoxLayout(self)
@@ -256,8 +274,10 @@ class Launcher(QDialog):
         video = ModeCard(VIDEO, "Video", "Editor de video no lineal")
         fotos = ModeCard(FOTOS, "Fotos", "Diseña y retoca tus fotos")
 
+        diseno = ModeCard(DISENO, "Diseño", "Gráficos animados")
         video.clicked.connect(self._pick)
         fotos.clicked.connect(self._pick)
+        diseno.clicked.connect(self._pick)
         video.setFocus()
 
         row = QHBoxLayout()
@@ -265,6 +285,7 @@ class Launcher(QDialog):
         row.addStretch(1)
         row.addWidget(video)
         row.addWidget(fotos)
+        row.addWidget(diseno)
         row.addStretch(1)
         return row
 

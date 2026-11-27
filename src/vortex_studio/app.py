@@ -184,7 +184,7 @@ def _main(argv: list[str] | None = None) -> int:
     from vortex_studio.media import HAS_PYAV
 
     splash.status("Preparando interfaz…" if HAS_PYAV else "Sin códecs — continuando…")
-    from vortex_studio.ui.launcher import FOTOS, VIDEO, Launcher
+    from vortex_studio.ui.launcher import DISENO, FOTOS, VIDEO, Launcher
 
     if VIDEO_FLAG in argv:
         eleccion = VIDEO
@@ -202,7 +202,7 @@ def _main(argv: list[str] | None = None) -> int:
         launcher.show()
         splash.finish(launcher)
 
-        if launcher.exec() != Launcher.Accepted or launcher.choice not in (VIDEO, FOTOS):
+        if launcher.exec() != Launcher.Accepted or launcher.choice not in (VIDEO, FOTOS, DISENO):
             return 0
         eleccion = launcher.choice
 
@@ -223,6 +223,11 @@ def _main(argv: list[str] | None = None) -> int:
     if VIDEO_FLAG in argv:
         splash.finish(window)
     window.offer_recovery()     # si la vez pasada se cerró de golpe
+
+    if eleccion == DISENO:
+        # Diseño trabaja sobre el proyecto de video (ahí se guardan las
+        # composiciones y ahí se usan): se abre su ventana encima del editor.
+        window.design.open_design()
 
     # Para que Claude pueda editar aquí con el MCP (`vortex-studio --mcp`).
     from vortex_studio.control.server import attach

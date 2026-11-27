@@ -323,6 +323,11 @@ class MainWindow(QMainWindow):
         self._build_layout()
         self._build_menu()
         self._connect()
+        # El modo Diseño (gráficos animados): su menú, el panel «Gráficos esenciales»
+        # y el enlace con la ventana de Diseño. Todo vive en `ui/design/host.py`.
+        from vortex_studio.ui.design.host import DesignBridge
+
+        self.design = DesignBridge(self)
         self._update_title()
         self._update_status()
         self._announce_shortcut_problems()
@@ -786,7 +791,8 @@ class MainWindow(QMainWindow):
         self.timeline.marker_activated.connect(self.edit_marker)
         self.timeline.media_dropped.connect(self.place_media)
         self.timeline.clip_activated.connect(
-            lambda item: self.open_nested(item) if isinstance(item, NestedClip) else None)
+            lambda item: self.open_nested(item) if isinstance(item, NestedClip)
+            else self.design.edit_clip(item))       # un gráfico se abre en Diseño
         self.timeline.source_duration = self._source_duration
 
         self.transport.play_pause.connect(self.toggle_play)
@@ -1477,6 +1483,8 @@ class MainWindow(QMainWindow):
         self._fit_zoom()
         self._seek(min(self.timeline.playhead, sequence.duration))
         self._update_status()
+        if getattr(self, "design", None) is not None:
+            self.design.project_changed()       # otro proyecto, otras composiciones
 
     def _update_history_actions(self) -> None:
         self._undo_action.setEnabled(self.history.can_undo)
