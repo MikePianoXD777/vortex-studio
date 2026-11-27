@@ -264,3 +264,40 @@ def test_el_panel_etiqueta_y_guarda(ventana, sonidos):
     panel.duck.setChecked(True)
     assert clip.essential.duck is True
     assert not panel.grab().isNull()
+
+
+# --- validación y cachés ------------------------------------------------------------------
+
+def test_los_campos_de_essential_se_limitan_y_los_nan_vuelven_al_omision():
+    es = EssentialSound(tag=DIALOGUE, volume_db=500.0, pan=-9.0, duck_depth=float("inf"),
+                        denoise=float("nan"), enhance=7.0, loudness=-500.0)
+    assert es.volume_db == 60.0 and es.pan == -1.0
+    assert es.duck_depth == 12.0                    # infinito: el de omisión
+    assert es.denoise == 0.0 and es.enhance == 1.0
+    assert es.loudness == -70.0
+    es2 = EssentialSound(volume_db="mucho", duck="si", tag=5)
+    assert es2.volume_db == 0.0 and es2.duck is False and es2.tag == ""
+
+
+def test_un_proyecto_con_essential_corrupto_abre_limpio(sonidos):
+    seq = Sequence()
+    clip = Clip(source=sonidos["medio"], start=0.0, duration=2.0)
+    seq.tracks = [Track("A1", kind="audio", clips=[clip])]
+    datos = sequence_to_dict(seq)
+    datos["tracks"][0]["clips"][0]["essential"] = {
+        "tag": "Efectos", "volume_db": 1e9, "duck_depth": float("nan"), "pan": float("inf"),
+        "denoise": -3, "campo_raro": 1}
+    es = sequence_from_dict(datos).tracks[0].clips[0].essential
+    assert es.volume_db == 60.0 and es.duck_depth == 12.0 and es.pan == 0.0 and es.denoise == 0.0
+    assert es.gain == pytest.approx(1000.0)         # +60 dB, ya no 10^50
+
+
+def test_el_cache_de_sonoridad_se_invalida_si_cambia_el_archivo(tmp_path):
+    ruta = generar(tmp_path, "x.wav", "0.1*sin(2*PI*440*t)", 3)
+    clip = Clip(source=ruta, start=0.0, duration=3.0)
+    clip.essential = EssentialSound(tag=DIALOGUE, loudness=-16.0)
+    r = AudioRenderer([clip])
+    primera = r._loudness_gain(clip, -16.0)
+    generar(tmp_path, "x.wav", "0.4*sin(2*PI*440*t)", 3)          # mismo nombre, otro contenido
+    segunda = AudioRenderer([clip])._loudness_gain(clip, -16.0)
+    assert segunda < primera * 0.4                                  # más fuerte: pide menos ganancia

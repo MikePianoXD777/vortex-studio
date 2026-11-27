@@ -8,6 +8,7 @@ que es justo lo que uno busca cuando mira una onda para cortar.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Iterator
 
@@ -29,6 +30,18 @@ try:
 except ImportError:  # pragma: no cover - depende del entorno
     av = None
     HAS_PYAV = False
+
+_log = logging.getLogger(__name__)
+
+
+def file_signature(path) -> tuple:
+    """(fecha, tamaño) del archivo: para que una caché no sirva datos de otro contenido."""
+    try:
+        st = Path(path).stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (0, 0)
+
 
 SEEK_MARGIN = 0.25        # segundos antes del punto de entrada desde donde se decodifica
 PEAK_RATE = 8000          # frecuencia a la que se mide la onda
@@ -245,17 +258,19 @@ class AudioRenderer:
         toman los picos del medidor de esa pista (ya con su fader, como en
         Premiere).
         """
-        franja = self.strips.get(getattr(clip, "uid", None))
+        # Las copias de una anidada traen su tira ya combinada (adentro × afuera).
+        franja = getattr(clip, "_strip", None) or self.strips.get(getattr(clip, "uid", None))
         esencial = getattr(clip, "essential", None)
         gan = franja.gain if franja is not None else 1.0
         pan = franja.pan if franja is not None else 0.0
+        extra = franja.extra if franja is not None else ()
         if esencial is not None:
             gan *= esencial.gain
             pan = max(-1.0, min(1.0, pan + esencial.pan_value))
             if esencial.wants_loudness and not self.measure:
                 gan *= self._loudness_gain(clip, esencial.loudness)
         medir = self.tap is not None and franja is not None
-        if abs(gan - 1.0) < 1e-6 and abs(pan) < 1e-6 and not medir:
+        if abs(gan - 1.0) < 1e-6 and abs(pan) < 1e-6 and not extra and not medir:
             return frame
 
         crudo = frame.to_ndarray()
@@ -267,16 +282,19 @@ class AudioRenderer:
         entero = np.issubdtype(original, np.integer)
         if entero:
             datos = datos / 32768.0
-        if abs(gan - 1.0) >= 1e-6 or abs(pan) >= 1e-6:
+        cambia = abs(gan - 1.0) >= 1e-6 or abs(pan) >= 1e-6 or bool(extra)
+        if cambia:
             datos = datos * gan
-            if canales >= 2 and abs(pan) >= 1e-6:
-                izq, der = pan_gains(pan)
-                datos[0] *= izq
-                datos[1] *= der
-        if medir:
+            if canales >= 2:
+                for p in (pan, *extra):
+                    if abs(p) >= 1e-6:
+                        izq, der = pan_gains(p)
+                        datos[0] *= izq
+                        datos[1] *= der
+        if medir and franja.key >= 0:
             primera = int(round((cuando - self._t0) * self.rate))
             self.tap.record(franja.key, primera, datos)
-        if abs(gan - 1.0) < 1e-6 and abs(pan) < 1e-6:
+        if not cambia:
             return frame
         if entero:
             datos = np.clip(np.rint(datos * 32768.0), -32768, 32767)
@@ -298,8 +316,9 @@ class AudioRenderer:
         import copy
 
         es = clip.essential
-        llave = (str(clip.source), clip.in_point, clip.duration, clip.speed,
-                 clip.audio_mode, repr(clip.audio_fx), repr(es.filters(None)), es.denoise)
+        llave = (str(clip.source), file_signature(clip.source), clip.in_point, clip.duration,
+                 clip.speed, clip.audio_mode, repr(clip.audio_fx), repr(es.filters(None)),
+                 es.denoise)
         if llave not in AudioRenderer._LOUDNESS:
             prueba = copy.copy(clip)
             prueba.gain, prueba.fade_in, prueba.fade_out = 1.0, 0.0, 0.0
@@ -308,6 +327,7 @@ class AudioRenderer:
             try:
                 lufs = integrated(AudioRenderer([prueba], measure=True).stream(clip.start, clip.end))
             except Exception:
+                _log.debug("no se pudo medir la sonoridad de %s", clip.source, exc_info=True)
                 lufs = float("nan")
             AudioRenderer._LOUDNESS[llave] = lufs
             if len(AudioRenderer._LOUDNESS) > 256:
@@ -330,8 +350,8 @@ class AudioRenderer:
         from vortex_studio.model.audio_essential import EssentialSound
         import copy
 
-        llave = (str(clip.source), clip.in_point, clip.duration, clip.speed,
-                 clip.audio_mode, repr(clip.audio_fx))
+        llave = (str(clip.source), file_signature(clip.source), clip.in_point, clip.duration,
+                 clip.speed, clip.audio_mode, repr(clip.audio_fx))
         if llave not in AudioRenderer._NOISE:
             prueba = copy.copy(clip)
             prueba.gain, prueba.fade_in, prueba.fade_out = 1.0, 0.0, 0.0
@@ -354,6 +374,7 @@ class AudioRenderer:
                     p10 = float(np.percentile(rms, 10))
                     piso = 20 * np.log10(max(p10, 1e-6))
             except Exception:
+                _log.debug("no se pudo medir el ruido de %s", clip.source, exc_info=True)
                 piso = -45.0
             AudioRenderer._NOISE[llave] = float(piso)
             if len(AudioRenderer._NOISE) > 256:

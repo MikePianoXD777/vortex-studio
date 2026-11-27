@@ -320,3 +320,90 @@ def test_el_panel_dibuja_con_niveles(ventana, tonos, qapp):
     qapp.processEvents()
     assert panel._strips[0][1].meter.shown[0] == pytest.approx(-6.0, abs=0.1)
     assert not panel.grab().isNull()
+
+
+# --- anidadas ------------------------------------------------------------------------
+
+def anidada_con(tonos, interna_db=0.0, interna_pan=0.0, fuera_db=0.0, fuera_pan=0.0):
+    """Madre con una anidada en V1; la hija tiene una pista de audio con un tono."""
+    from vortex_studio.model.project import NestedClip
+
+    hija = Sequence(name="Hija")
+    hija.tracks = [Track("A1", kind="audio", volume_db=interna_db, pan=interna_pan,
+                         clips=[Clip(source=tonos["a"], start=0.0, duration=2.0)])]
+    madre = Sequence(name="Madre")
+    anidada = NestedClip(source="", start=0.0, duration=2.0, sequence_id=hija.id)
+    madre.tracks = [Track("V1", kind="video", volume_db=fuera_db, pan=fuera_pan, clips=[anidada])]
+    return madre, hija
+
+
+def sonar(madre, hija):
+    clips = madre.audio_clips(lambda i: hija if i == hija.id else None)
+    return canales(list(AudioMixer(clips, **madre.audio_mix_options()).stream(0.0, 2.0)))
+
+
+def test_la_anidada_toma_la_tira_de_su_pista_y_la_de_la_que_la_contiene(tonos):
+    base = sonar(*anidada_con(tonos))
+    x = sonar(*anidada_con(tonos, interna_db=-6.0, fuera_db=-4.0))
+    assert rms_db(x) - rms_db(base) == pytest.approx(-10.0, abs=0.1)
+
+
+def test_el_paneo_de_adentro_va_primero_y_el_de_afuera_despues(tonos):
+    # Adentro a la izquierda y afuera a la derecha: cada uno anula un canal.
+    x = sonar(*anidada_con(tonos, interna_pan=-1.0, fuera_pan=1.0))
+    assert np.max(np.abs(x)) == 0.0
+    x = sonar(*anidada_con(tonos, interna_pan=-0.5, fuera_pan=-0.5))
+    base = sonar(*anidada_con(tonos))
+    assert rms_db(x[1]) - rms_db(base[1]) == pytest.approx(-12.04, abs=0.1)      # ×0.5 ×0.5
+    assert rms_db(x[0]) == pytest.approx(rms_db(base[0]), abs=0.05)
+
+
+def test_el_mute_de_la_pista_contenedora_calla_la_anidada(tonos):
+    madre, hija = anidada_con(tonos)
+    madre.tracks[0].muted = True
+    assert madre.audio_clips(lambda i: hija) == []
+
+
+def test_la_misma_hija_en_dos_anidadas_no_comparte_tira(tonos):
+    from vortex_studio.model.project import NestedClip
+
+    madre, hija = anidada_con(tonos)
+    madre.tracks.append(Track("V2", kind="video", volume_db=-60.0,
+                              clips=[NestedClip(source="", start=0.0, duration=2.0,
+                                                sequence_id=hija.id)]))
+    clips = madre.audio_clips(lambda i: hija)
+    assert len({c.uid for c in clips}) == 2
+    solo = sonar(*anidada_con(tonos))
+    assert rms_db(sonar(madre, hija)) == pytest.approx(rms_db(solo), abs=0.05)
+
+
+def test_dos_pistas_iguales_tienen_cada_una_su_indice_en_el_medidor(tonos):
+    seq = Sequence()
+    seq.tracks = [Track("A", kind="audio", clips=[]), Track("A", kind="audio", clips=[])]
+    seq.tracks[1].clips = [Clip(source=tonos["a"], start=0.0, duration=1.0)]
+    assert list(seq.audio_mix_options()["strips"].values())[0].key == 1
+
+
+# --- la rueda del ratón ------------------------------------------------------------------
+
+def test_la_rueda_junta_las_muescas_en_un_solo_paso_del_historial(ventana, tonos, qapp):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtTest import QTest
+
+    ventana._place_audio(tonos["a"])
+    panel = ventana.mixer_panel
+    panel.show()
+    panel.set_sequence(ventana.sequence)
+    fader = panel._strips[0][1].fader
+    antes = len(ventana.history._states)
+    for _ in range(6):
+        evento = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, 120),
+                             Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+        qapp.sendEvent(fader, evento)
+    assert ventana.sequence.audio_tracks()[0].volume_db == pytest.approx(3.0)
+    assert len(ventana.history._states) == antes          # todavía nada en el historial
+    QTest.qWait(700)
+    assert len(ventana.history._states) == antes + 1
+    ventana.undo()
+    assert ventana.sequence.audio_tracks()[0].volume_db == 0.0

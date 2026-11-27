@@ -20,7 +20,10 @@ WINDOW_MS = 20
 class Strip(NamedTuple):
     gain: float = 1.0       # lineal
     pan: float = 0.0        # -1 izquierda … +1 derecha
-    key: int = 0            # índice de la pista en la secuencia (para el medidor)
+    key: int = 0            # índice de la pista en la secuencia (para el medidor); -1 = sin medidor
+    # Paneos de afuera, en orden, para el audio de una anidada: primero va `pan`
+    # (el de adentro) y después cada uno de estos (el de la pista que la contiene).
+    extra: tuple = ()
 
 
 def db_to_gain(db: float) -> float:

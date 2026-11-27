@@ -55,6 +55,22 @@ def db_text(db: float) -> str:
     return "−∞" if db <= FADER_MIN_DB + 0.05 else f"{db:+.1f}".replace("-", "−") if db else "0.0"
 
 
+WHEEL_COMMIT_MS = 400
+
+
+def _wheel_timer(control) -> QTimer:
+    """Junta las muescas de la rueda: `released` sale 400 ms después de la última.
+
+    Sin esto, cada muesca era un paso del historial y un solo gesto llenaba
+    el Ctrl+Z de pasos de medio dB.
+    """
+    timer = QTimer(control)
+    timer.setSingleShot(True)
+    timer.setInterval(WHEEL_COMMIT_MS)
+    timer.timeout.connect(control.released.emit)
+    return timer
+
+
 class Fader(QWidget):
     """Fader vertical con marcas en dB. Arrastrar, rueda, doble clic = 0 dB."""
 
@@ -69,6 +85,7 @@ class Fader(QWidget):
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip("Volumen de la pista. Doble clic: 0 dB")
+        self._wheel_done = _wheel_timer(self)
 
     def set_db(self, db: float) -> None:
         self.db = max(FADER_MIN_DB, min(FADER_MAX_DB, db))
@@ -110,7 +127,7 @@ class Fader(QWidget):
         paso = 0.5 if e.angleDelta().y() > 0 else -0.5
         self.db = max(FADER_MIN_DB, min(FADER_MAX_DB, self.db + paso))
         self.moved.emit(self.db)
-        self.released.emit()
+        self._wheel_done.start()        # un solo paso del historial por tanda de muescas
         self.update()
         e.accept()
 
@@ -155,6 +172,7 @@ class PanKnob(QWidget):
         self.setToolTip("Paneo (izquierda / derecha). Doble clic: centro")
         self._press_x = 0.0
         self._press_value = 0.0
+        self._wheel_done = _wheel_timer(self)
 
     def set_value(self, v: float) -> None:
         self.value = max(-1.0, min(1.0, v))
@@ -185,7 +203,7 @@ class PanKnob(QWidget):
     def wheelEvent(self, e) -> None:
         self.value = max(-1.0, min(1.0, self.value + (0.05 if e.angleDelta().y() > 0 else -0.05)))
         self.moved.emit(self.value)
-        self.released.emit()
+        self._wheel_done.start()
         self.update()
         e.accept()
 

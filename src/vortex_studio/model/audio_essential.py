@@ -15,12 +15,34 @@ el ducking. Cada efecto lleva su **intensidad** de 0 a 1; en 0 está apagado.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, fields
 
 NONE, DIALOGUE, MUSIC, EFFECTS, AMBIENCE = "", "Diálogo", "Música", "Efectos", "Ambiente"
 TAGS = (DIALOGUE, MUSIC, EFFECTS, AMBIENCE)
 
 LOUDNESS_CHOICES = {"Apagado": 0.0, "−16 LUFS (podcast)": -16.0, "−23 LUFS (televisión)": -23.0}
+
+
+LOUDNESS_RANGE = (-70.0, 0.0)
+_RANGOS = {
+    "denoise": (0.0, 1.0), "dereverb": (0.0, 1.0), "enhance": (0.0, 1.0),
+    "loudness": LOUDNESS_RANGE, "duck_depth": (0.0, 60.0),
+    "volume_db": (-60.0, 60.0), "pan": (-1.0, 1.0),
+}
+
+
+def _limpio(valor, omision: float, minimo: float, maximo: float) -> float:
+    """Un número finito dentro de sus topes, o el de omisión si no lo es."""
+    if isinstance(valor, bool):
+        return float(omision)
+    try:
+        numero = float(valor)
+    except (TypeError, ValueError):
+        return float(omision)
+    if not math.isfinite(numero):
+        return float(omision)
+    return max(minimo, min(maximo, numero))
 
 
 @dataclass
@@ -40,6 +62,25 @@ class EssentialSound:
     # Efectos y Ambiente
     volume_db: float = 0.0
     pan: float = 0.0            # -1 izquierda, +1 derecha
+
+    def __post_init__(self) -> None:
+        """Deja cada campo en su rango; NaN, infinitos y basura vuelven al valor por omisión.
+
+        Corre al crear y al cargar un proyecto (`serialize` usa la misma clase),
+        así que un archivo dañado no llega al mezclador.
+        """
+        self.sanitize()
+
+    def sanitize(self) -> None:
+        for campo in fields(self):
+            valor = getattr(self, campo.name)
+            if campo.name == "tag":
+                setattr(self, "tag", valor if isinstance(valor, str) else NONE)
+            elif campo.name == "duck":
+                setattr(self, "duck", valor if isinstance(valor, bool) else False)
+            else:
+                lo, hi = _RANGOS[campo.name]
+                setattr(self, campo.name, _limpio(valor, campo.default, lo, hi))
 
     @property
     def active_tag(self) -> str:
@@ -71,7 +112,7 @@ class EssentialSound:
 
     @property
     def gain(self) -> float:
-        return 10 ** (self.volume_db / 20.0) if self.has_level else 1.0
+        return 10 ** (_limpio(self.volume_db, 0.0, -60.0, 60.0) / 20.0) if self.has_level else 1.0
 
     @property
     def pan_value(self) -> float:

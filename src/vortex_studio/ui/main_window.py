@@ -3728,6 +3728,8 @@ class MainWindow(QMainWindow):
                 db = gain.peak_db(clips[0])
                 texto = "silencio" if db == float("-inf") else f"{db:.1f} dB"
             except Exception:
+                import logging
+                logging.getLogger(__name__).debug("no se pudo medir el pico", exc_info=True)
                 texto = ""
         dialogo = AudioGainDialog(self, len(clips), texto)
         if not dialogo.exec():

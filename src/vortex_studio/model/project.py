@@ -380,8 +380,11 @@ class Sequence:
                 if hija is None or hija is self:
                     continue
                 for clip in hija.audio_clips(resolve, source_duration, _depth + 1):
+                    if track.muted:
+                        continue            # la pista que la contiene está silenciada
                     copia = _shifted_into(clip, anidada)
                     if copia is not None:
+                        copia._strip = _nested_strip(hija, clip, track)
                         propios.append(copia)
         return propios
 
@@ -507,7 +510,9 @@ class Sequence:
         # trabaja por pista sino por carril (ver `media/mixer.py`).
         franjas = {}
         for t in pistas:
-            llave = self.tracks.index(t)
+            # Por identidad: `Track` es un dataclass con `==` por valor, y dos
+            # pistas vacías con el mismo nombre darían el índice de la primera.
+            llave = next(i for i, x in enumerate(self.tracks) if x is t)
             franja = Strip(db_to_gain(t.volume_db), max(-1.0, min(1.0, t.pan)), llave)
             for c in t.clips:
                 franjas[c.uid] = franja
@@ -788,6 +793,24 @@ def _material_after(clip, mitad: float, source_duration=None) -> float:
     return min(mitad, max(0.0, sobra) / velocidad)
 
 
+def _nested_strip(hija: "Sequence", clip, contenedora: "Track") -> Strip:
+    """La tira de una copia de la hija: la de su pista de adentro y la de la que contiene la anidada.
+
+    Las ganancias se multiplican; el paneo de adentro va primero y el de
+    afuera después (ver `Strip.extra`). Sin medidor (`key=-1`): las pistas de
+    una hija no son pistas de esta secuencia.
+    """
+    interna = getattr(clip, "_strip", None)      # ya combinada, si venía de otra anidada
+    if interna is None:
+        pista = next((t for t in hija.audible_tracks()
+                      if any(c.uid == clip.uid for c in t.clips)), None)
+        interna = (Strip(db_to_gain(pista.volume_db), max(-1.0, min(1.0, pista.pan)), -1)
+                   if pista is not None else Strip(key=-1))
+    pan_fuera = max(-1.0, min(1.0, contenedora.pan))
+    extra = interna.extra + ((pan_fuera,) if abs(pan_fuera) > 1e-6 else ())
+    return Strip(interna.gain * db_to_gain(contenedora.volume_db), interna.pan, -1, extra)
+
+
 def _shifted_into(clip, anidada: "NestedClip"):
     """Copia de un clip de la secuencia hija, puesta en el tiempo de la madre."""
     import copy as _copy
@@ -804,6 +827,9 @@ def _shifted_into(clip, anidada: "NestedClip"):
     if fin <= anidada.start + 1e-9 or inicio >= anidada.end - 1e-9:
         return None
     copia = _copy.copy(clip)
+    # Su propio uid: el mismo clip de la hija puede sonar desde dos anidadas, y
+    # el mapa de tiras es por uid.
+    copia.uid = f"{clip.uid}@{anidada.uid}"
     copia.speed = max(0.0, getattr(clip, "speed", 1.0)) * velocidad
     if inicio < anidada.start:
         recorte = anidada.start - inicio
