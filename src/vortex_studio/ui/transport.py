@@ -117,6 +117,7 @@ class TransportBar(QWidget):
         caja.setContentsMargins(0, 0, 0, 0)
         caja.setSpacing(4)
         caja.addStretch(1)
+        self._right = caja
         caja.addWidget(self._loop)
         caja.addWidget(self._speed)
         caja.addWidget(self._mute)
@@ -128,6 +129,10 @@ class TransportBar(QWidget):
         layout.addWidget(izquierda, 1)
         layout.addWidget(centro, 0)
         layout.addWidget(derecha, 1)
+
+    def add_right_widget(self, widget: QWidget) -> None:
+        """Un control más a la derecha, antes de repetir (lo usa la resolución)."""
+        self._right.insertWidget(1, widget)
 
     # --- estado que refleja, no controla ----------------------------------
 

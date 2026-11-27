@@ -256,6 +256,10 @@ class Track:
     # hasta +6) y paneo de −1 (izquierda) a +1 (derecha).
     volume_db: float = 0.0
     pan: float = 0.0
+    # Alto de la pista en el timeline, en pixeles. 40 es el de siempre (los
+    # proyectos viejos no traen el campo); de 20 se ve minimizada y desde 56
+    # los clips muestran miniaturas de video y la onda grande de audio.
+    height: int = 40
 
     @property
     def duration(self) -> float:

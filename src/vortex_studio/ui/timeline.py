@@ -33,9 +33,11 @@ from vortex_studio.model import Clip, ImageOverlay, Sequence, Title, accepts, ti
 from vortex_studio.model import animate
 from vortex_studio.model.commands import link_offset, overwrite
 from vortex_studio.model.commands import slip as slip_clip
+from vortex_studio.model.pistas import HEIGHT_THUMBS, clamp_height, gap_at
 from vortex_studio.model.project import DIP_BLACK, DIP_WHITE
 from vortex_studio.model.transitions import TRANSITION_MIME, decode_drag
 from vortex_studio.ui import theme
+from vortex_studio.ui.clip_thumbs import ThumbCache
 from vortex_studio.ui.waveforms import WaveformCache
 from vortex_studio.ui.widgets import draw_icon
 
@@ -119,6 +121,20 @@ BUTTON_BG = QColor("#2b2f34")
 BUTTON_ON = {"enabled": QColor("#5f9bd8"), "muted": QColor("#e8904a"),
              "solo": QColor("#e8c15a"), "locked": QColor("#e0574a")}
 
+THUMB_NONE, THUMB_START, THUMB_ENDS, THUMB_CONT = "ninguna", "inicio", "inicio_fin", "continuas"
+THUMB_MODES = {THUMB_NONE: "Sin miniaturas", THUMB_START: "Solo el inicio",
+               THUMB_ENDS: "Inicio y fin", THUMB_CONT: "Continuas"}
+
+
+def _load_thumb_mode() -> str:
+    try:
+        from vortex_studio.ui.settings import load_settings
+        modo = load_settings().get("miniaturas")
+    except Exception:
+        modo = None
+    return modo if modo in THUMB_MODES else THUMB_CONT
+
+
 PEAKS_PER_SECOND = 60
 WAVE_FLOOR_DB = 48.0    # lo que queda por debajo de −48 dB se dibuja plano
 
@@ -198,6 +214,10 @@ class TimelineWidget(QWidget):
     transition_dropped = Signal(str, str, bool, float, int)  # tipo, dirección, ¿audio?, tiempo, pista
     clip_activated = Signal(object)             # doble clic sobre un elemento
     view_changed = Signal()                     # cambió el zoom o el desplazamiento
+    # Pistas (ver `ui/pistas_ui.py`): clic derecho, doble clic en el nombre.
+    header_menu_requested = Signal(object, object)   # pista (o None), posición global
+    gap_menu_requested = Signal(object)              # posición global
+    track_rename_requested = Signal(object)          # pista
 
     def __init__(self, sequence: Sequence, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -248,8 +268,16 @@ class TimelineWidget(QWidget):
         self.waves = WaveformCache(PEAKS_PER_SECOND, self)
         self.waves.ready.connect(self.update)
 
-        self.setMinimumHeight(
-            RULER_HEIGHT + len(sequence.tracks) * (TRACK_HEIGHT + TRACK_GAP) + 10)
+        # Miniaturas de los clips de video en pistas altas (hilo aparte, caché acotado).
+        self.thumbs = ThumbCache(self)
+        self.thumbs.ready.connect(self.update)
+        self.thumb_mode = _load_thumb_mode()
+        # Desplazamiento vertical (Alt + rueda) cuando las pistas no caben, y el
+        # hueco seleccionado ({"track", "start", "end"}) para borrarlo con rizo.
+        self.scroll_y = 0.0
+        self.selected_gap: dict | None = None
+
+        self.setMinimumHeight(self._min_height())
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -401,6 +429,7 @@ class TimelineWidget(QWidget):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self.set_scroll(self.scroll_x)      # al crecer puede sobrar desplazamiento
+        self.set_scroll_y(self.scroll_y)
 
     def set_tool(self, tool: str) -> None:
         self.tool = tool
@@ -411,6 +440,8 @@ class TimelineWidget(QWidget):
         if not keep_extra:
             self.extra = []
             self.ignore_link = False
+        if item is not None:
+            self.selected_gap = None
         if item is not self.selected:
             self.selected = item
             self.selection_changed.emit(item)
@@ -447,21 +478,101 @@ class TimelineWidget(QWidget):
 
     def refresh(self) -> None:
         """Tras cambiar la secuencia por fuera (deshacer, importar…)."""
-        self.setMinimumHeight(
-            RULER_HEIGHT + len(self.sequence.tracks) * (TRACK_HEIGHT + TRACK_GAP) + 10)
+        self.setMinimumHeight(self._min_height())
+        self._check_gap()
+        self.set_scroll_y(self.scroll_y)
         self.set_scroll(self.scroll_x)      # la duración pudo cambiar: y con ella la barra
         self.update()
 
     # --- geometría de pistas ---------------------------------------------
 
+    def track_height(self, index: int) -> float:
+        """El alto de esa pista: cada una trae el suyo (`Track.height`)."""
+        return float(clamp_height(getattr(self.sequence.tracks[index], "height", TRACK_HEIGHT)))
+
     def _track_top(self, index: int) -> float:
-        return RULER_HEIGHT + TRACK_GAP + index * (TRACK_HEIGHT + TRACK_GAP)
+        y = RULER_HEIGHT + TRACK_GAP - self.scroll_y
+        for i in range(index):
+            y += self.track_height(i) + TRACK_GAP
+        return y
 
     def _track_index_at(self, y: float) -> int | None:
         if y < RULER_HEIGHT:
             return None
-        index = int((y - RULER_HEIGHT - TRACK_GAP) // (TRACK_HEIGHT + TRACK_GAP))
-        return index if 0 <= index < len(self.sequence.tracks) else None
+        arriba = RULER_HEIGHT + TRACK_GAP - self.scroll_y
+        for index in range(len(self.sequence.tracks)):
+            alto = self.track_height(index)
+            if arriba <= y < arriba + alto + TRACK_GAP:
+                return index
+            arriba += alto + TRACK_GAP
+        return None
+
+    def content_height(self) -> float:
+        """Lo que miden la regla y todas las pistas juntas."""
+        return (RULER_HEIGHT + TRACK_GAP + 10
+                + sum(self.track_height(i) + TRACK_GAP for i in range(len(self.sequence.tracks))))
+
+    def _min_height(self) -> int:
+        """Como siempre: cabe cada pista a su alto de fábrica. Si son más altas, se desplaza."""
+        return int(RULER_HEIGHT + len(self.sequence.tracks) * (TRACK_HEIGHT + TRACK_GAP) + 10)
+
+    def max_scroll_y(self) -> float:
+        return max(0.0, self.content_height() - self.height())
+
+    def set_scroll_y(self, pixels: float) -> None:
+        pixels = max(0.0, min(float(pixels), self.max_scroll_y()))
+        if abs(pixels - self.scroll_y) > 1e-6:
+            self.scroll_y = pixels
+            self.update()
+
+    def ensure_track_visible(self, index: int) -> None:
+        if not 0 <= index < len(self.sequence.tracks):
+            return
+        arriba = self._track_top(index) + self.scroll_y
+        abajo = arriba + self.track_height(index)
+        if arriba < self.scroll_y + RULER_HEIGHT:
+            self.set_scroll_y(arriba - RULER_HEIGHT - TRACK_GAP)
+        elif abajo > self.scroll_y + self.height():
+            self.set_scroll_y(abajo - self.height() + TRACK_GAP)
+
+    def set_thumb_mode(self, modo: str) -> None:
+        if modo in THUMB_MODES and modo != self.thumb_mode:
+            self.thumb_mode = modo
+            try:
+                from vortex_studio.ui.settings import save_settings
+                save_settings({"miniaturas": modo})
+            except Exception:
+                pass
+            self.update()
+
+    # --- huecos -------------------------------------------------------------
+
+    def select_gap(self, track, start: float, end: float) -> None:
+        """Selecciona el hueco vacío entre dos clips (Supr lo cierra con rizo)."""
+        self.select(None)
+        self.selected_gap = {"track": track, "start": start, "end": end}
+        self.update()
+
+    def _check_gap(self) -> None:
+        """Si la edición cambió o tapó el hueco, ya no hay hueco seleccionado."""
+        g = self.selected_gap
+        if g is None:
+            return
+        vivo = any(g["track"] is t for t in self.sequence.tracks)
+        actual = gap_at(g["track"], (g["start"] + g["end"]) / 2) if vivo else None
+        if actual is None or abs(actual[0] - g["start"]) > 1e-6 or abs(actual[1] - g["end"]) > 1e-6:
+            self.selected_gap = None
+
+    def gap_at_point(self, x: float, y: float):
+        """(pista, inicio, fin) del hueco bajo ese punto, o None."""
+        indice = self._track_index_at(y)
+        if indice is None or x < HEADER_WIDTH:
+            return None
+        pista = self.sequence.tracks[indice]
+        if pista.locked or self._item_at(x, y)[1] is not None:
+            return None
+        hueco = gap_at(pista, self.time_for(x))
+        return (pista, *hueco) if hueco else None
 
     def _item_at(self, x: float, y: float):
         """Devuelve (índice de pista, item, zona) o (None, None, "")."""
@@ -486,9 +597,11 @@ class TimelineWidget(QWidget):
         painter.setRenderHint(QPainter.Antialiasing)
         painter.fillRect(self.rect(), BG)
 
+        # Las pistas primero: con desplazamiento vertical pasan por debajo de la regla.
+        self._draw_tracks(painter)
+        painter.fillRect(QRectF(0, 0, self.width(), RULER_HEIGHT), BG)
         self._draw_ruler(painter)
         self._draw_markers(painter)
-        self._draw_tracks(painter)
         if not any(t.clips for t in self.sequence.tracks):
             self._draw_empty_hint(painter)
         # Lo que va encima del tiempo no puede pisar las cabeceras: con la
@@ -617,43 +730,57 @@ class TimelineWidget(QWidget):
 
         for index, track in enumerate(self.sequence.tracks):
             y = self._track_top(index)
+            alto = self.track_height(index)
+            if y + alto < RULER_HEIGHT or y > self.height():
+                continue
 
             # Al arrastrar, las pistas donde sí cabe lo que traes se aclaran.
             highlight = dragging is not None and isinstance(dragging, ACCEPTS.get(track.kind, ()))
             painter.setPen(Qt.NoPen)
             painter.setBrush(TRACK_BG_TARGET if highlight else TRACK_BG)
             painter.drawRoundedRect(QRectF(HEADER_WIDTH - 2, y, self.width() - HEADER_WIDTH,
-                                           TRACK_HEIGHT), 6, 6)
+                                           alto), 6, 6)
 
             self._draw_header(painter, index, track, y)
 
             painter.save()
-            painter.setClipRect(QRectF(HEADER_WIDTH, y, self.width() - HEADER_WIDTH,
-                                       TRACK_HEIGHT))
+            painter.setClipRect(QRectF(HEADER_WIDTH, max(y, RULER_HEIGHT),
+                                       self.width() - HEADER_WIDTH, alto))
             apagada = not track.enabled or (track.kind == "audio" and (
                 track.muted or (any(t.solo for t in self.sequence.audio_tracks())
                                 and not track.solo)))
             if apagada:
                 painter.setOpacity(0.45)
             for clip in track.clips:
-                self._draw_clip(painter, clip, y, _color_for(track, clip), track.kind)
+                self._draw_clip(painter, clip, y, _color_for(track, clip), track.kind, alto)
             if track.kind == "video":
-                self._draw_dissolves(painter, track, y)
+                self._draw_dissolves(painter, track, y, alto)
             painter.setOpacity(1.0)
+            self._draw_gap(painter, track, y, alto)
             if track.locked:
                 painter.setPen(QPen(LOCKED_HATCH, 1))
                 x = HEADER_WIDTH - (y % 12)
                 while x < self.width():
-                    painter.drawLine(QPointF(x, y + TRACK_HEIGHT), QPointF(x + TRACK_HEIGHT, y))
+                    painter.drawLine(QPointF(x, y + alto), QPointF(x + alto, y))
                     x += 12
             painter.restore()
 
     # --- cabecera de pista --------------------------------------------------
 
+    def _draw_gap(self, painter: QPainter, track, y: float, alto: float) -> None:
+        g = self.selected_gap
+        if g is None or g["track"] is not track:
+            return
+        rect = QRectF(self.x_for(g["start"]), y + 2, (g["end"] - g["start"]) * self.pixels_per_second,
+                      alto - 4)
+        painter.setPen(QPen(SELECTED, 1.2, Qt.DashLine))
+        painter.setBrush(QColor(255, 255, 255, 34))
+        painter.drawRoundedRect(rect, 4, 4)
+
     def header_buttons(self, index: int) -> list[tuple[str, QRectF]]:
         """(interruptor, rectángulo) de cada botón de la cabecera de la pista."""
         track = self.sequence.tracks[index]
-        y = self._track_top(index) + (TRACK_HEIGHT - BUTTON) / 2
+        y = self._track_top(index) + (self.track_height(index) - BUTTON) / 2
         nombres = TRACK_BUTTONS.get(track.kind, ())
         x = HEADER_WIDTH - 6 - len(nombres) * (BUTTON + 3)
         salida = []
@@ -664,7 +791,7 @@ class TimelineWidget(QWidget):
 
     def target_rect(self, index: int) -> QRectF:
         """La píldora del nombre de la pista: clic = pista de destino o no."""
-        y = self._track_top(index) + (TRACK_HEIGHT - 18) / 2
+        y = self._track_top(index) + (self.track_height(index) - 18) / 2
         return QRectF(8, y, 30, 18)
 
     def _draw_header(self, painter: QPainter, index: int, track, y: float) -> None:
@@ -729,9 +856,9 @@ class TimelineWidget(QWidget):
             painter.drawText(rect, Qt.AlignCenter, "M" if nombre == "muted" else "S")
 
     def _draw_clip(self, painter: QPainter, clip, y: float, color: QColor,
-                   track_kind: str = "video") -> None:
+                   track_kind: str = "video", height: float = TRACK_HEIGHT) -> None:
         rect = QRectF(self.x_for(clip.start), y + 3,
-                      clip.duration * self.pixels_per_second, TRACK_HEIGHT - 6)
+                      clip.duration * self.pixels_per_second, height - 6)
         if rect.right() < HEADER_WIDTH or rect.left() > self.width():
             return
 
@@ -747,6 +874,9 @@ class TimelineWidget(QWidget):
 
         if track_kind == "audio" and rect.width() > 8:
             self._draw_wave(painter, clip, rect)
+        elif (track_kind == "video" and height >= HEIGHT_THUMBS and rect.width() > 24
+              and self.thumb_mode != THUMB_NONE and type(clip) is Clip):
+            self._draw_thumbs(painter, clip, rect)
 
         self._draw_fades(painter, clip, rect)
         self._draw_keyframes(painter, clip, rect)
@@ -805,7 +935,7 @@ class TimelineWidget(QWidget):
             painter.drawText(rect.adjusted(0, 0, -6, 0),
                              Qt.AlignRight | Qt.AlignVCenter, etiqueta)
 
-    def _draw_dissolves(self, painter: QPainter, track, y: float) -> None:
+    def _draw_dissolves(self, painter: QPainter, track, y: float, alto: float = TRACK_HEIGHT) -> None:
         """La transición se dibuja a caballo sobre el corte, con su moño.
 
         Se pinta después de los clips y no dentro de cada uno porque
@@ -818,7 +948,7 @@ class TimelineWidget(QWidget):
 
             ancho = cruce * self.pixels_per_second
             rect = QRectF(self.x_for(clip.start) - ancho / 2, y + 2,
-                          ancho, TRACK_HEIGHT - 4)
+                          ancho, alto - 4)
             if rect.right() < HEADER_WIDTH or rect.left() > self.width():
                 continue
 
@@ -998,6 +1128,51 @@ class TimelineWidget(QWidget):
                                         1, 1)
             x += paso
         painter.restore()
+
+    def _draw_thumbs(self, painter: QPainter, clip, rect: QRectF) -> None:
+        """Miniaturas dentro del clip: al inicio, inicio y fin, o continuas.
+
+        Solo se pintan las que ya están en el caché; las que faltan se piden
+        al hilo y el timeline se repinta cuando llegan. Nunca se decodifica aquí.
+        """
+        zona = rect.adjusted(2, 2, -2, -2)
+        visible = zona.intersected(QRectF(HEADER_WIDTH, zona.top(),
+                                          self.width() - HEADER_WIDTH, zona.height()))
+        if visible.width() < 4 or zona.height() < 12:
+            return
+        velocidad = getattr(clip, "speed", 1.0) or 0.0
+        entrada = getattr(clip, "in_point", 0.0)
+        ancho_mini = max(8.0, zona.height() * 16 / 9)
+        cuadro = 1.0 / max(1.0, self.sequence.fps)
+        fin_fuente = max(entrada, entrada + clip.duration * velocidad - cuadro)
+        if self.thumb_mode == THUMB_START:
+            ranuras = [(zona.left(), entrada)]
+        elif self.thumb_mode == THUMB_ENDS:
+            ranuras = [(zona.left(), entrada)]
+            if zona.width() >= ancho_mini * 2:
+                ranuras.append((zona.right() - ancho_mini, fin_fuente))
+        else:
+            ranuras = []
+            x = zona.left() + int((visible.left() - zona.left()) // ancho_mini) * ancho_mini
+            while x < visible.right():
+                dentro = (x - rect.left()) / self.pixels_per_second
+                ranuras.append((x, min(entrada + dentro * velocidad, fin_fuente)))
+                x += ancho_mini
+        painter.save()
+        painter.setClipRect(zona, Qt.IntersectClip)
+        for x, t_fuente in ranuras:
+            if x + ancho_mini < visible.left() or x > visible.right():
+                continue
+            imagen = self.thumbs.get(clip.source, t_fuente)
+            if imagen is None:
+                continue
+            destino = QRectF(x, zona.top(), ancho_mini, zona.height())
+            painter.drawImage(destino, imagen)
+        painter.restore()
+        # Banda oscura detrás del nombre para que se lea sobre la imagen.
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 120))
+        painter.drawRect(QRectF(zona.left(), zona.top(), zona.width(), 14))
 
     def _wave_for(self, source):
         return self.waves.get(source)
@@ -1342,7 +1517,7 @@ class TimelineWidget(QWidget):
         tocados = []
         for indice, pista in enumerate(self.sequence.tracks):
             arriba = self._track_top(indice)
-            if pista.locked or arriba > caja.bottom() or arriba + TRACK_HEIGHT < caja.top():
+            if pista.locked or arriba > caja.bottom() or arriba + self.track_height(indice) < caja.top():
                 continue
             tocados += [c for c in pista.clips if c.start < hasta and c.end > desde]
         if self._marquee["add"]:
@@ -1379,7 +1554,21 @@ class TimelineWidget(QWidget):
                 salida.append(otro)
         return salida
 
+    def resize_edge_at(self, y: float) -> int | None:
+        """El índice de la pista cuyo borde inferior está en `y` (para cambiarle el alto)."""
+        for index in range(len(self.sequence.tracks)):
+            borde = self._track_top(index) + self.track_height(index) + TRACK_GAP / 2
+            if abs(y - borde) <= 3.5 and y >= RULER_HEIGHT:
+                return index
+        return None
+
     def _press_header(self, pos) -> None:
+        borde = self.resize_edge_at(pos.y())
+        if borde is not None:
+            self._drag = {"zone": "alto", "track": borde, "grab_y": pos.y(),
+                          "alto": self.track_height(borde), "moved": False, "item": None}
+            self.setCursor(Qt.SizeVerCursor)
+            return
         index = self._track_index_at(pos.y())
         if index is None:
             return
@@ -1421,6 +1610,11 @@ class TimelineWidget(QWidget):
 
         self._drag["moved"] = True
         zone = self._drag["zone"]
+        if zone == "alto":
+            pista = self.sequence.tracks[self._drag["track"]]
+            pista.height = clamp_height(self._drag["alto"] + pos.y() - self._drag["grab_y"])
+            self.update()
+            return
         if zone == TOOL_HAND:
             self.user_scrolled(self._drag["scroll"] - (pos.x() - self._drag["grab_x"]))
             return
@@ -1532,11 +1726,25 @@ class TimelineWidget(QWidget):
             # en los últimos pixeles de la derecha corría la vista una página
             # entera, cosa que el mismo clic en la regla no hacía.
             if not self._marquee["active"]:
-                self._scrub(self._marquee["origin"].x())     # fue un clic en un hueco
+                origen = self._marquee["origin"]
+                self._scrub(origen.x())     # fue un clic en un hueco
+                hueco = self.gap_at_point(origen.x(), origen.y())
+                if hueco is not None and not self._marquee["add"]:
+                    self.select_gap(*hueco)
             self._marquee = None
             self.update()
             return
 
+        if self._drag is not None and self._drag["zone"] == "alto":
+            moved = self._drag["moved"]
+            self._drag = None
+            self.setCursor(Qt.ArrowCursor)
+            self.setMinimumHeight(self._min_height())
+            self.set_scroll_y(self.scroll_y)
+            self.update()
+            if moved:
+                self.edit_finished.emit("Alto de pista")
+            return
         if self._drag is not None and self._drag["zone"] == TOOL_HAND:
             self._drag = None
             self.setCursor(Qt.OpenHandCursor)
@@ -1576,9 +1784,39 @@ class TimelineWidget(QWidget):
         """Lo que se suelta encima tapa a lo que ya estaba. Ver `overwrite`."""
         overwrite(track, item)
 
+    def contextMenuEvent(self, event) -> None:
+        """Clic derecho: en la cabecera, el menú de pistas; en un hueco, el de huecos."""
+        pos = event.pos()
+        if pos.x() < HEADER_WIDTH or pos.y() >= RULER_HEIGHT and \
+                self._track_index_at(pos.y()) is None:
+            indice = self._track_index_at(pos.y())
+            pista = self.sequence.tracks[indice] if indice is not None else None
+            self.header_menu_requested.emit(pista, event.globalPos())
+            event.accept()
+            return
+        hueco = self.gap_at_point(pos.x(), pos.y())
+        if hueco is not None:
+            self.select_gap(*hueco)
+            self.gap_menu_requested.emit(event.globalPos())
+            event.accept()
+            return
+        super().contextMenuEvent(event)
+
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         """Doble clic en un marcador lo abre para ponerle nombre, nota y color."""
         pos = event.position()
+        if pos.x() < HEADER_WIDTH:
+            indice = self._track_index_at(pos.y())
+            if indice is not None and self.resize_edge_at(pos.y()) is None and not any(
+                    r.adjusted(-2, -2, 2, 2).contains(pos) for _, r in self.header_buttons(indice)):
+                pista = self.sequence.tracks[indice]
+                if self.target_rect(indice).adjusted(-2, -2, 2, 2).contains(pos):
+                    # El primer clic del doble clic cambió el destino: se devuelve.
+                    pista.target = not getattr(pista, "target", True)
+                    self.track_toggled.emit(pista, "target")
+                self._drag = None
+                self.track_rename_requested.emit(pista)
+                return
         marcador, dueno = self.markers_near(pos.x(), pos.y())
         if marcador is not None:
             self._drag = None
@@ -1647,6 +1885,9 @@ class TimelineWidget(QWidget):
         event.acceptProposedAction()
 
     def _update_cursor(self, pos) -> None:
+        if pos.x() < HEADER_WIDTH and self.resize_edge_at(pos.y()) is not None:
+            self.setCursor(Qt.SizeVerCursor)
+            return
         if self.tool in (TOOL_RAZOR, TOOL_SLIP):
             return
         if self.tool == TOOL_HAND:
@@ -1684,6 +1925,11 @@ class TimelineWidget(QWidget):
         el tiempo a los lados, como en Premiere y Resolve.
         """
         delta = event.angleDelta()
+        if event.modifiers() & Qt.AltModifier:
+            # Alt + rueda: pistas arriba y abajo cuando no caben.
+            self.set_scroll_y(self.scroll_y - (delta.y() or delta.x()) / 120.0 * 40)
+            event.accept()
+            return
         if event.modifiers() & Qt.ControlModifier:
             if delta.y() == 0:
                 return

@@ -191,6 +191,13 @@ DEFAULTS: dict[str, tuple[str, str]] = {
     "ver.ajustar": ("Ajustar timeline (que quepa todo)", "Shift+Z"),
     "ver.acercar": ("Acercar el timeline", "="),
     "ver.alejar": ("Alejar el timeline", "-"),
+    # Alto de las pistas, como en Premiere: Ctrl para video, Mayús para audio.
+    "ver.pistas_video_mas": ("Agrandar las pistas de video", "Ctrl+="),
+    "ver.pistas_video_menos": ("Achicar las pistas de video", "Ctrl+-"),
+    "ver.pistas_audio_mas": ("Agrandar las pistas de audio", "Shift+="),
+    "ver.pistas_audio_menos": ("Achicar las pistas de audio", "Shift+-"),
+    "ver.minimizar_pistas": ("Minimizar todas las pistas", ""),
+    "ver.expandir_pistas": ("Expandir todas las pistas", ""),
 }
 
 # La distribución de antes de la 2.1, para quien ya se la sabía. Solo lo que
