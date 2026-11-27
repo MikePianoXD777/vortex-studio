@@ -32,6 +32,7 @@ from PySide6.QtGui import (
 
 from vortex_studio.media import Frame
 from vortex_studio.model import ImageOverlay, Mask, Title
+from vortex_studio.ui import mask_raster
 from vortex_studio.model.animation import AnimState, anim_state
 from vortex_studio.model.blend import NORMAL, is_normal
 from vortex_studio.model.transform import CORNERS, FILL, FIT, STRETCH, TILT_MAX
@@ -192,6 +193,7 @@ def _soften(image: QImage, radio: float) -> QImage:
 def clear_mask_cache() -> None:
     """Tira las máscaras guardadas. Se usa al cambiar de proyecto."""
     _mask_cache.clear()
+    mask_raster.clear_cache()
 
 
 def _apply_mask(painter: QPainter, width: int, height: int, mask: Mask) -> None:
@@ -201,6 +203,14 @@ def _apply_mask(painter: QPainter, width: int, height: int, mask: Mask) -> None:
     `DestinationOut` hace lo contrario. Por eso invertir una máscara no
     necesita voltear pixeles: es el otro modo de composición y ya.
     """
+    if mask.has_paths:
+        # Con trazados de pluma el mapa ya trae la inversión de cada uno (y la
+        # de la forma de siempre): siempre se recorta con `DestinationIn`.
+        painter.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+        painter.drawImage(0, 0, mask_raster.mask_image(
+            width, height, mask, mask_image if mask.has_shape else None))
+        painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        return
     painter.setCompositionMode(
         QPainter.CompositionMode_DestinationOut if mask.invert
         else QPainter.CompositionMode_DestinationIn)
