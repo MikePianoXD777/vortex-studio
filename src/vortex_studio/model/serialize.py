@@ -333,6 +333,7 @@ def sequence_to_dict(sequence: Sequence, base: Path | None = None) -> dict:
                 "muted": track.muted,
                 "solo": track.solo,
                 "role": track.role,
+                "target": track.target,
                 "clips": [item_to_dict(c, base) for c in track.clips],
             }
             for track in sequence.tracks
@@ -377,6 +378,7 @@ def sequence_from_dict(data: dict, base: Path | None = None) -> Sequence:
             muted=bool(track.get("muted", False)),
             solo=bool(track.get("solo", False)),
             role=str(track.get("role", "Normal")),
+            target=bool(track.get("target", True)),
         ))
     for pista in pistas:
         pista.clips.sort(key=lambda c: c.start)

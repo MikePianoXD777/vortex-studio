@@ -245,6 +245,9 @@ class Track:
     solo: bool = False
     # En audio: "Voz", o "Música" que se agacha cuando suena la voz.
     role: str = ROLE_NORMAL
+    # Pista de destino (el V1/A1 resaltado de Premiere): ahí caen insertar y
+    # sobrescribir, y sus cortes cuentan para Q, W, ↑ y ↓.
+    target: bool = True
 
     @property
     def duration(self) -> float:
