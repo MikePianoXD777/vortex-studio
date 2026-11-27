@@ -412,7 +412,14 @@ class CompRenderer:
         local.translate(-bw / 2.0, -bh / 2.0)
         local.scale(1.0 / q, 1.0 / q)
         local.translate(-ox - extra, -oy - extra)
-        return local * tr
+        total = local * tr
+        # Qt, con una transformación que solo traslada, pega la imagen al píxel
+        # entero: un movimiento lento iría a saltitos. Si cae entre dos píxeles
+        # se le da una escala imperceptible para que tome el camino suavizado.
+        if total.type() in _SOLO_TRASLADA and (
+                abs(total.dx() - round(total.dx())) > 1e-3 or abs(total.dy() - round(total.dy())) > 1e-3):
+            total = QTransform(1.0 + 1e-7, 0.0, 0.0, 1.0 + 1e-7, total.dx(), total.dy())
+        return total
 
     def _draw_item(self, painter: QPainter, destino: QImage, comp, e, t, scale, frozen) -> None:
         W, H = destino.width(), destino.height()
@@ -569,6 +576,9 @@ class CompRenderer:
 
 def poster_time(comp: Composition) -> float:
     return min(max(0.0, comp.duration * 0.5), max(0.0, comp.duration - comp.frame))
+
+
+_SOLO_TRASLADA = (QTransform.TransformationType.TxNone, QTransform.TransformationType.TxTranslate)
 
 
 def _hints(p: QPainter) -> None:

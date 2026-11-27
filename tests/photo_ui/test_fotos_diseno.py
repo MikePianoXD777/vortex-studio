@@ -230,7 +230,7 @@ def test_la_tarjeta_de_fotos_esta_activa(qapp):
     from vortex_studio.ui import launcher
     ventana = launcher.Launcher("2.0")
     tarjetas = {t.mode: t for t in ventana.findChildren(launcher.ModeCard)}
-    assert set(tarjetas) == {launcher.VIDEO, launcher.FOTOS}
+    assert set(tarjetas) == {launcher.VIDEO, launcher.FOTOS, launcher.DISENO}    # la tercera: el modo Diseño
     assert tarjetas[launcher.FOTOS]._enabled and not tarjetas[launcher.FOTOS].note
     tarjetas[launcher.FOTOS].clicked.emit(launcher.FOTOS)
     assert ventana.choice == launcher.FOTOS
