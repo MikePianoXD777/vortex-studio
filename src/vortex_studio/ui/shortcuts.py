@@ -194,6 +194,13 @@ DEFAULTS: dict[str, tuple[str, str]] = {
     "ver.ajustar": ("Ajustar timeline (que quepa todo)", "Shift+Z"),
     "ver.acercar": ("Acercar el timeline", "="),
     "ver.alejar": ("Alejar el timeline", "-"),
+    # Alto de las pistas: Ctrl para video y Alt para audio (Mayús+= no llega: Qt recibe Shift+Plus).
+    "ver.pistas_video_mas": ("Agrandar las pistas de video", "Ctrl+="),
+    "ver.pistas_video_menos": ("Achicar las pistas de video", "Ctrl+-"),
+    "ver.pistas_audio_mas": ("Agrandar las pistas de audio", "Alt+="),
+    "ver.pistas_audio_menos": ("Achicar las pistas de audio", "Alt+-"),
+    "ver.minimizar_pistas": ("Minimizar todas las pistas", ""),
+    "ver.expandir_pistas": ("Expandir todas las pistas", ""),
 
     # Espacios de trabajo, como en Premiere: Alt+Shift+1…6 (sin Ctrl+Alt, que
     # en teclado latinoamericano es AltGr). Ver `ui/workspaces.py`.

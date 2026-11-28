@@ -127,6 +127,10 @@ class ScopesDock(QDockWidget):
         layout.addWidget(self.view, 1)
         self.setWidget(cuerpo)
 
+    def set_reduced(self, reducido: bool) -> None:
+        """Avisa que el cuadro medido sale de un preview a resolución reducida."""
+        self.setWindowTitle("Scopes (vista reducida)" if reducido else "Scopes")
+
     def submit(self, image: QImage | None) -> None:
         """Un cuadro nuevo. Se calcula al rato, y solo si el panel se ve."""
         self._image = image

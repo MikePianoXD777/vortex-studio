@@ -82,6 +82,7 @@ from vortex_studio.model.autosave import (
 from vortex_studio.model.history import History
 from vortex_studio.model.serialize import EXTENSION, load_project, save_project
 from vortex_studio.ui.audio_player import AudioPlayer
+from vortex_studio.ui.pistas_ui import TracksMixin
 from vortex_studio.ui.premiere_edit import PremiereEditMixin
 from vortex_studio.ui.mask_pen_glue import MaskPenMixin
 from vortex_studio.ui.source_monitor import SourceMonitor
@@ -140,6 +141,7 @@ from vortex_studio.ui.render_queue import (
     RenderQueue,
     RenderQueuePanel,
 )
+from vortex_studio.ui.resolucion import ResolutionBar, load_scales, save_scales, valid_scale
 from vortex_studio.ui.settings import load_settings, save_settings
 from vortex_studio.ui.timeline import (
     HEADER_WIDTH,
@@ -231,7 +233,7 @@ DEFAULT_TITLE_SECONDS = 3.0
 DEFAULT_IMAGE_SECONDS = 4.0
 
 
-class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow):
+class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.project = Project()
@@ -343,6 +345,9 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
         self._proxy_paths: dict[Path, Path] = {}
         self.use_proxies = bool(load_settings().get("proxies", False))
 
+        # Resolución de reproducción y de pausa (divisores; ver `ui/resolucion.py`).
+        self._res_play, self._res_pause = load_scales()
+        self._res_override: int | None = None   # exportar un cuadro fuerza la completa
         self._build_layout()
         self.media_bin.set_organizer(self.project.organizer)
         # Espacios de trabajo: la barra va en el centro de la barra de arriba.
@@ -830,6 +835,7 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
         self._action(ver, "&Ajustar timeline", "ver.ajustar", self._fit_zoom)
         self._action(ver, "A&cercar el timeline", "ver.acercar", self.timeline.zoom_in)
         self._action(ver, "A&lejar el timeline", "ver.alejar", self.timeline.zoom_out)
+        self._build_track_menu_items(ver)
         ver.addSeparator()
         self._proxy_action = self._action(ver, "Usar &proxies (540p)", None,
                                           lambda on: self.set_use_proxies(on))
@@ -952,6 +958,7 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
             lambda item: self.open_nested(item) if isinstance(item, NestedClip) else None)
         self.timeline.source_duration = self._source_duration
 
+        self._connect_tracks()
         self.transport.play_pause.connect(self.toggle_play)
         self.transport.step.connect(self._step)
         self.transport.skip.connect(self._skip)
@@ -959,6 +966,9 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
         self.transport.go_end.connect(lambda: self._scrubbed(self.sequence.duration))
         self.transport.loop_toggled.connect(self.set_loop)
         self.transport.speed_changed.connect(self.set_speed)
+        self.res_bar = ResolutionBar(self._res_play, self._res_pause)
+        self.res_bar.changed.connect(self.set_preview_resolution)
+        self.transport.add_right_widget(self.res_bar)
         self.transport.volume_changed.connect(self.audio.set_volume)
         # El deslizador arranca en 80 antes de que haya a quién avisarle: sin
         # esto sonaba al 100 hasta moverlo.
@@ -2432,13 +2442,15 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
                 trabajo = FrameJob.make(
                     id(clip), Path(f"secuencia-{clip.sequence_id}-{firma}-{angulo}"),
                     clip.source_time(inside(clip, t)), vista.color, None,
-                    nested=(datos, firma, clip.sequence_id, medios, angulo))
+                    nested=(datos, firma, clip.sequence_id, medios, angulo),
+                    scale=self.preview_scale())
                 plan.append((clip, trabajo, peso))
                 continue
             vista = animate.view(clip, local_in(clip, t))
             trabajo = FrameJob.make(id(clip), self._preview_path(clip),
                                     material_time(clip, t), vista.color,
-                                    vista.chroma, sampling=getattr(clip, "interpolation", None))
+                                    vista.chroma, sampling=getattr(clip, "interpolation", None),
+                                    scale=self.preview_scale())
             plan.append((clip, trabajo, peso))
         return plan
 
@@ -2474,6 +2486,24 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
         if trabajos and HAS_PYAV:
             self.frames.request(trabajos, self._ahead(t))
         return capas
+
+    def preview_scale(self) -> int:
+        """El divisor de resolución del preview ahora: reproducción o pausa.
+
+        Solo vale para el monitor. Exportar usa `_renderer()`, que decodifica
+        siempre completo.
+        """
+        if self._res_override is not None:
+            return self._res_override
+        return self._res_play if self._playing else self._res_pause
+
+    def set_preview_resolution(self, reproduccion: int, pausa: int) -> None:
+        """Cambia las resoluciones del monitor, las recuerda y vuelve a pintar."""
+        self._res_play, self._res_pause = valid_scale(reproduccion), valid_scale(pausa)
+        if self.res_bar.scales() != (self._res_play, self._res_pause):
+            self.res_bar.set_scales(self._res_play, self._res_pause)
+        save_scales(self._res_play, self._res_pause)
+        self._render(self.timeline.playhead)
 
     def _ahead(self, t: float) -> list:
         """Los cuadros que vienen, para que al reproducir ya estén listos."""
@@ -2511,10 +2541,15 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
         if not HAS_PYAV:
             return
         t = self.timeline.playhead
-        trabajos = [trabajo for _, trabajo, _ in self._jobs_at(t) if trabajo is not None]
-        if trabajos:
-            self.frames.wait_for(trabajos, timeout=10.0)
-        self._render(t)
+        # El cuadro en limpio siempre sale a resolución completa.
+        self._res_override = 1
+        try:
+            trabajos = [trabajo for _, trabajo, _ in self._jobs_at(t) if trabajo is not None]
+            if trabajos:
+                self.frames.wait_for(trabajos, timeout=10.0)
+            self._render(t)
+        finally:
+            self._res_override = None
 
     def _frame_of(self, clip, t: float):
         """El cuadro de ese clip en ese instante, ya corregido de color.
@@ -3199,6 +3234,7 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
             return          # Supr con un vértice de máscara elegido: borra el vértice, no el clip
         items = self.timeline.selected_items(with_links=False)
         if not items:
+            self.delete_gap()       # sin clips elegidos, Supr cierra el hueco seleccionado
             return
         if self._run(Delete(items=items, with_links=not self.timeline.ignore_link)):
             self.timeline.select(None)
@@ -3209,6 +3245,7 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
         """Borra y recorre lo que sigue en esa pista, para no dejar hueco."""
         item = self.timeline.selected
         if item is None:
+            self.delete_gap()
             return
         if self._run(RippleDelete(item=item, with_links=not self.timeline.ignore_link)):
             self.timeline.select(None)
@@ -3662,7 +3699,10 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
             vista = multicam.angle_view(hija, angulo) if angulo is not None else hija
             render = renders[(ident, angulo)] = SequenceRenderer(vista, dict(medios),
                                                                  resolve=secuencias.get)
-        imagen = render.compose(job.time, hija.width, hija.height)
+        # La resolución de reproducción también vale aquí: se compone chico.
+        escala = max(1, job.scale)
+        imagen = render.compose(job.time, max(2, hija.width // escala),
+                                max(2, hija.height // escala))
         return color_frame(image_to_rgb_frame(imagen), job.adjust, procesador)
 
     def new_sequence(self):
@@ -4228,6 +4268,7 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
         self.preview.set_overlays(overlays_at(self.sequence, t, self._image_for))
         self.preview.set_titles(titles_at(self.sequence, t))
         if not self.scopes.isHidden():
+            self.scopes.set_reduced(self.preview_scale() > 1)
             self.scopes.submit(self.scope_image())
 
     def _refresh(self) -> None:
@@ -4404,6 +4445,8 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
         self.meter.reset()
         self.mixer_panel.reset_meters()
         self.transport.set_playing(False)
+        if self._res_play != self._res_pause:
+            self._render(self.timeline.playhead)    # al pausar, el cuadro se rehace a la resolución de pausa
 
     def _interval(self) -> int:
         """Cada cuánto revisar: un tercio de cuadro, para no perder ninguno.
@@ -4583,6 +4626,7 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
         self._clear_autosave()
         versions.release(self._path, self._session)
         self._close_sources()
+        self.timeline.thumbs.shutdown()
         self.frames.close()
         super().closeEvent(event)
 

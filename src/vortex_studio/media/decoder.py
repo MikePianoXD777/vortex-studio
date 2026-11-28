@@ -191,6 +191,9 @@ class VideoSource:
         self._cached: Frame | None = None
         self._color = ColorProcessor()
         self._applied: tuple | None = None
+        # Resolución de reproducción: 1 = completa, 2 = 1/2, 4 = 1/4, 8 = 1/8.
+        # Solo el preview la cambia (ver `FrameJob.scale`); exportar siempre es 1.
+        self.scale = 1
 
     def frame_at(self, t: float, adjust: ColorAdjust | None = None,
                  key=None, sampling: str | None = None) -> Frame | None:
@@ -210,7 +213,8 @@ class VideoSource:
         # caía antes del primer cuadro y el clip se veía congelado.
         t += self._origin
         self._key = key
-        settings = self._settings(adjust) + (key.signature if key is not None else (),)
+        settings = (self._settings(adjust) + (key.signature if key is not None else (),)
+                    + ((("escala", self.scale),) if self.scale > 1 else ()))
 
         # Más allá del último cuadro se sostiene el último, sin volver a buscarlo.
         if (self._tail is not None and self._cached is not None and t >= self._tail - 1e-6
@@ -295,8 +299,7 @@ class VideoSource:
         if frame is not self._raw or settings != self._applied or self._cached is None:
             self._raw = frame
             self._applied = settings
-            self._cached = self._to_rgb(self._color.apply(frame, adjust, key)
-                                        if adjust or key else frame)
+            self._cached = self._finish(frame, adjust, key)
         self._last_time = when
         self._next_time = siguiente
         return self._cached
@@ -324,8 +327,7 @@ class VideoSource:
         self._tail = self._last_time = when
         self._raw = ultimo
         self._applied = settings
-        self._cached = self._to_rgb(self._color.apply(ultimo, adjust, key)
-                                    if adjust or key else ultimo)
+        self._cached = self._finish(ultimo, adjust, key)
         return self._cached
 
     def _between(self, t: float, adjust, key, sampling: str) -> Frame | None:
@@ -356,7 +358,8 @@ class VideoSource:
         return blend_frames(antes, despues, fraccion)
 
     def _grid(self, n: int, adjust, key) -> Frame | None:
-        firma = self._settings(adjust) + (key.signature if key is not None else (),)
+        firma = (self._settings(adjust) + (key.signature if key is not None else (),)
+                 + ((("escala", self.scale),) if self.scale > 1 else ()))
         clave = (n, firma)
         listo = self._recent.get(clave)
         if listo is not None:
@@ -374,9 +377,9 @@ class VideoSource:
         if raw is None:
             return self._cached
         llave = getattr(self, "_key", None)
-        self._applied = self._settings(adjust) + (llave.signature if llave is not None else (),)
-        self._cached = self._to_rgb(self._color.apply(raw, adjust, llave)
-                                    if adjust or llave else raw)
+        self._applied = (self._settings(adjust) + (llave.signature if llave is not None else (),)
+                         + ((("escala", self.scale),) if self.scale > 1 else ()))
+        self._cached = self._finish(raw, adjust, llave)
         return self._cached
 
     @staticmethod
@@ -399,9 +402,32 @@ class VideoSource:
         self._gen = None
         self._cached = None
 
-    def _to_rgb(self, frame) -> Frame:
-        """Convierte a RGB —o RGBA si trae alfa— y lo deja derecho."""
+    def _finish(self, frame, adjust, key) -> Frame:
+        """Del cuadro crudo al RGB final: reduce (si el preview lo pide), colorea y convierte.
+
+        La reducción va **antes** del color y de la conversión a RGB: son lo
+        caro de cada cuadro y cuestan según los pixeles. El giro se lee del
+        cuadro original porque `reformat` no copia sus datos laterales.
+        """
         giro = frame_rotation(frame)
+        if self.scale > 1:
+            ancho = max(2, (frame.width // self.scale) // 2 * 2)
+            alto = max(2, (frame.height // self.scale) // 2 * 2)
+            if ancho < frame.width and alto < frame.height:
+                if not (adjust or key) and frame.format.name != "rgba":
+                    # Sin color que aplicar, escalar y pasar a RGB es una sola
+                    # operación: hacerlas por separado costaba más que no reducir.
+                    frame = frame.reformat(width=ancho, height=alto, format="rgb24")
+                else:
+                    frame = frame.reformat(width=ancho, height=alto)
+        if adjust or key:
+            frame = self._color.apply(frame, adjust, key)
+        return self._to_rgb(frame, giro)
+
+    def _to_rgb(self, frame, giro: int | None = None) -> Frame:
+        """Convierte a RGB —o RGBA si trae alfa— y lo deja derecho."""
+        if giro is None:
+            giro = frame_rotation(frame)
         if giro:
             self.rotation = giro
             if giro % 180:
