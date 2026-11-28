@@ -348,6 +348,8 @@ classic** brings them back in one click.
 | `1` `2` `3` `4` | Cut to that camera in a multicam |
 | `S` | Timeline snapping |
 | `=` / `-` / `Shift+Z` | Zoom in / out / fit the timeline |
+| `Ctrl+=` / `Ctrl+-` | Taller / shorter video tracks |
+| `Alt+=` / `Alt+-` | Taller / shorter audio tracks |
 | `Ctrl+\|` | Full screen (the key at the top left) |
 
 On the timeline: the wheel scrolls it sideways and `Ctrl`+wheel zooms

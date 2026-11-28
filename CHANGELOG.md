@@ -33,6 +33,13 @@ proyectos `.vortex` abren igual y los atajos de antes siguen a un clic.
 - **J/K/L con sonido:** cada `J` o `L` va más rápido (1×, 2×, 4×), `Shift`
   los hace ir en cámara lenta y el audio se oye a esa velocidad, también
   hacia atrás.
+- **Pistas como en Premiere:** agrega, quita y renombra pistas, cambia su
+  alto (`Ctrl+=`/`Ctrl+-` las de video, `Alt+=`/`Alt+-` las de audio),
+  minimízalas o expándelas todas, y mira miniaturas sobre los clips.
+  Clic derecho en un hueco → Eliminar con rizo lo cierra.
+- **Resolución de reproducción** del monitor (Completa, 1/2, 1/4, 1/8): al
+  reproducir se calcula más pequeño para que vaya fluido, y en pausa el
+  cuadro se ve completo. Exportar siempre sale a resolución completa.
 - **Pegar e insertar** (`Ctrl+Shift+V`) abre espacio en lugar de pisar.
 - **Los atajos de Premiere de fábrica.** El diálogo de atajos tiene
   **Distribución → Vortex clásico** para volver a los de antes.

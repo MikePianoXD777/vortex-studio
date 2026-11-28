@@ -291,6 +291,8 @@ Vortex clásico** los regresa con un clic.
 | `1` `2` `3` `4` | Cortar a esa cámara en una multicámara |
 | `S` | Imán del timeline |
 | `=` / `-` / `Shift+Z` | Acercar / alejar / ajustar el timeline |
+| `Ctrl+=` / `Ctrl+-` | Agrandar / achicar las pistas de video |
+| `Alt+=` / `Alt+-` | Agrandar / achicar las pistas de audio |
 | `Ctrl+\|` | Pantalla completa (la tecla de arriba a la izquierda) |
 
 En el timeline: la rueda lo recorre a los lados y `Ctrl`+rueda hace zoom sin

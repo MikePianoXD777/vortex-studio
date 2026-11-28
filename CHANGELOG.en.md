@@ -32,6 +32,13 @@ by muscle memory: the same keys, the same tools and the same panels. Your
   frame and `Shift+R` does the reverse.
 - **J/K/L with sound:** each `J` or `L` goes faster (1×, 2×, 4×), `Shift`
   makes it slow motion, and the audio plays at that speed, backwards too.
+- **Tracks like Premiere's:** add, delete and rename tracks, change their
+  height (`Ctrl+=`/`Ctrl+-` for video, `Alt+=`/`Alt+-` for audio), minimize
+  or expand them all, and see thumbnails on clips. Right-click a gap →
+  Ripple delete closes it.
+- **Playback resolution** for the monitor (Full, 1/2, 1/4, 1/8): it renders
+  smaller while playing so it stays smooth, and shows the full frame when
+  paused. Export is always at full resolution.
 - **Paste insert** (`Ctrl+Shift+V`) makes room instead of overwriting.
 - **Premiere's shortcuts by default.** The shortcuts dialog has
   **Layout → Vortex classic** to go back to the old ones.
