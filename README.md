@@ -14,7 +14,7 @@ fáciles de usar. La capacidad sí; la complejidad no.
 > insertar y sobrescribir, Controles de efectos, Lumetri Color, mezclador,
 > espacios de trabajo, carpetas y máscaras con pluma. Además, **Diseño**:
 > gráficos animados como en After Effects, con Gráficos esenciales en el
-> editor. Pasa 3025 pruebas automáticas.
+> editor. Pasa 3054 pruebas automáticas.
 >
 > **La 2.0: ahora también fotos.** Al abrir eliges Video o **Fotos**: Vortex Photo es un
 > lienzo con capas, filtros, ajustes, texto, formas, máscaras y modos de fusión,

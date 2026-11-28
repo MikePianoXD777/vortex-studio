@@ -13,7 +13,7 @@ easy to use. The capability, yes; the complexity, no.
 > ripple, rolling, slide, a source monitor with insert and overwrite, Effect
 > Controls, Lumetri Color, a mixer, workspaces, folders and pen masks. Plus
 > **Design**: motion graphics like After Effects, with Essential Graphics in
-> the editor. It passes 3025 automated tests.
+> the editor. It passes 3054 automated tests.
 >
 > **2.0: now photos too.** On opening you choose Video or **Photos**: Vortex Photo is
 > a layered canvas with filters, adjustments, text, shapes, masks and blend modes,
