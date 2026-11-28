@@ -168,10 +168,10 @@ def test_editar_dialogo_no_deja_borrar_el_ultimo(config_propia, ventana, qapp):
     assert d.result_rows() == [("B", "B")]
 
 
-def test_los_atajos_alt_mayus_cambian_de_espacio(config_propia, ventana):
+def test_los_atajos_alt_numero_cambian_de_espacio(config_propia, ventana):
     for numero, nombre in enumerate(FACTORY, 1):
         accion = ventana._actions[f"ventana.espacio_{numero}"]
-        assert accion.shortcut().toString(QKeySequence.PortableText) == f"Alt+Shift+{numero}"
+        assert accion.shortcut().toString(QKeySequence.PortableText) == f"Alt+{numero}"
         accion.trigger()
         assert ventana.workspaces.current == nombre
 
@@ -183,9 +183,21 @@ def test_los_atajos_no_chocan_en_ninguna_distribucion():
         teclas = [t for t in mapa.values() if t]
         assert len(teclas) == len(set(teclas)), nombre
         for clave in claves:
-            assert mapa[clave] == f"Alt+Shift+{clave[-1]}"
+            assert mapa[clave] == f"Alt+{clave[-1]}"
         assert not any(shortcuts.uses_altgr(t) for t in teclas)
+        # Alt+Mayús cambia el idioma del teclado en Windows y en Vortexine's OS
+        # (grp:alt_shift_toggle): la app nunca recibe la Mayús.
+        assert not [t for t in teclas if "Alt+Shift" in t or "Shift+Alt" in t], nombre
     assert shortcuts.validate({})[1] == []
+
+
+def test_alt_numero_con_tecla_de_verdad_cambia_de_espacio(config_propia, ventana, qapp):
+    from PySide6.QtTest import QTest
+    ventana.show()
+    qapp.processEvents()
+    QTest.keyClick(ventana, Qt.Key_3, Qt.AltModifier)
+    qapp.processEvents()
+    assert ventana.workspaces.current == "Audio"
 
 
 def test_la_barra_cambia_al_hacer_clic(config_propia, ventana):

@@ -317,7 +317,8 @@ def test_las_teclas_de_alto_disparan_de_verdad(ventana):
     for tipo, tecla, mods, esperado in [
             ("v", Qt.Key_Equal, Qt.ControlModifier, 56),
             ("v", Qt.Key_Minus, Qt.ControlModifier, 40),
-            ("a", Qt.Key_Equal, Qt.AltModifier, 56),
+            # En teclado latino el = pide Mayús y Alt+Mayús cambia el idioma: el + va solo.
+            ("a", Qt.Key_Plus, Qt.AltModifier, 56),
             ("a", Qt.Key_Minus, Qt.AltModifier, 40)]:
         QTest.keyClick(ventana, tecla, mods)
         assert alto(tipo) == esperado, (tipo, tecla, mods)

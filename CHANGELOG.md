@@ -34,14 +34,16 @@ proyectos `.vortex` abren igual y los atajos de antes siguen a un clic.
   los hace ir en cámara lenta y el audio se oye a esa velocidad, también
   hacia atrás.
 - **Pistas como en Premiere:** agrega, quita y renombra pistas, cambia su
-  alto (`Ctrl+=`/`Ctrl+-` las de video, `Alt+=`/`Alt+-` las de audio),
+  alto (`Ctrl+=`/`Ctrl+-` las de video, `Alt++`/`Alt+-` las de audio),
   minimízalas o expándelas todas, y mira miniaturas sobre los clips.
   Clic derecho en un hueco → Eliminar con rizo lo cierra.
 - **Resolución de reproducción** del monitor (Completa, 1/2, 1/4, 1/8): al
   reproducir se calcula más pequeño para que vaya fluido, y en pausa el
   cuadro se ve completo. Exportar siempre sale a resolución completa.
 - **Pegar e insertar** (`Ctrl+Shift+V`) abre espacio en lugar de pisar.
-- **Los atajos de Premiere de fábrica.** El diálogo de atajos tiene
+- **Los atajos de Premiere de fábrica.** Donde Premiere usa `Ctrl+Alt` o
+  `Alt+Mayús`, que en muchos teclados no llegan, va la tecla más parecida.
+  El diálogo de atajos tiene
   **Distribución → Vortex clásico** para volver a los de antes.
 
 ### Diseño: gráficos animados como en After Effects
@@ -65,7 +67,7 @@ proyectos `.vortex` abren igual y los atajos de antes siguen a un clic.
 ### Espacios y proyecto
 
 - **Espacios de trabajo como en Premiere:** Edición, Color, Audio, Efectos,
-  Gráficos y Montaje, con `Alt+Shift+1` a `6` o desde la barra de arriba.
+  Gráficos y Montaje, con `Alt+1` a `6` o desde la barra de arriba.
   Acomoda los paneles a tu gusto y guárdalo en el espacio, o como uno nuevo;
   «Restaurar los de fábrica» los regresa como venían.
 - **Carpetas en el panel Proyecto** (`Ctrl+B`), con búsqueda al instante y

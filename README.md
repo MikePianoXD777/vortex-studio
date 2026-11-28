@@ -226,8 +226,9 @@ guardan en `atajos.json`, en la carpeta de configuración del sistema
 —en teclado latinoamericano es AltGr— ni dos acciones con la misma tecla.
 
 Los de fábrica son **los de Premiere Pro**: si vienes de Premiere, editas con
-las manos sin aprender nada. Donde Premiere usa `Ctrl+Alt` va la tecla más
-parecida. ¿Te sabías los de antes? En el mismo diálogo, **Distribución →
+las manos sin aprender nada. Donde Premiere usa `Ctrl+Alt` (en teclado
+latinoamericano es AltGr) o `Alt+Mayús` (cambia el idioma del teclado en
+Windows y en Vortexine's OS) va la tecla más parecida. ¿Te sabías los de antes? En el mismo diálogo, **Distribución →
 Vortex clásico** los regresa con un clic.
 
 | Archivo | |
@@ -238,7 +239,7 @@ Vortex clásico** los regresa con un clic.
 | `Ctrl+M` | Exportar medios |
 | `Ctrl+Shift+E` | Exportar el cuadro actual a PNG |
 | `Ctrl+B` | Nueva carpeta en el panel Proyecto |
-| `Alt+Shift+1` … `6` | Espacio de trabajo: Edición, Color, Audio, Efectos, Gráficos, Montaje |
+| `Alt+1` … `6` | Espacio de trabajo: Edición, Color, Audio, Efectos, Gráficos, Montaje |
 
 | Herramientas | |
 |---|---|
@@ -263,7 +264,7 @@ Vortex clásico** los regresa con un clic.
 | `Alt+,` / `Alt+.` | Desplazar el contenido un cuadro atrás / adelante |
 | `Alt+←` / `Alt+→` | Mover el clip un cuadro |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copiar / cortar / pegar clips |
-| `Ctrl+Shift+V` / `Alt+Shift+V` | Pegar e insertar / pegar atributos |
+| `Ctrl+Shift+V` / `Shift+V` | Pegar e insertar / pegar atributos |
 | `Ctrl+A` / `Ctrl+Shift+A` | Seleccionar todo / anular la selección |
 | `Ctrl+L` | Enlazar o desenlazar video y audio |
 | `Ctrl+Shift+N` | Anidar la selección en una secuencia |
@@ -273,7 +274,7 @@ Vortex clásico** los regresa con un clic.
 | `Ctrl+R` | Velocidad/duración |
 | `G` | Ganancia de audio |
 | `Ctrl+Shift+F` | Congelar el cuadro actual |
-| `Alt+Shift+K` / `Shift+K` | Keyframe de todo / editor de keyframes |
+| `Alt+K` / `Shift+K` | Keyframe de todo / editor de keyframes |
 | `Ctrl+Shift+P` | Cuadro dentro de cuadro |
 | `Ctrl+T` / `Ctrl+Shift+T` | Insertar texto / subtítulo |
 | `Ctrl+/` | Atajos de teclado |
@@ -293,13 +294,13 @@ Vortex clásico** los regresa con un clic.
 | `Ctrl+Shift+I` / `Ctrl+Shift+O` / `Ctrl+Shift+X` | Quitar la entrada / la salida / las dos |
 | `M` | Poner marcador (sobre uno, lo edita: nombre, nota y color) |
 | `Shift+M` / `Ctrl+Shift+M` | Marcador siguiente / anterior |
-| `Alt+Shift+M` | Marcador dentro del clip seleccionado |
+| `Shift+X` | Marcador dentro del clip seleccionado |
 | `Enter` | Renderizar la zona (entre marcas, o todo) |
 | `1` `2` `3` `4` | Cortar a esa cámara en una multicámara |
 | `S` | Imán del timeline |
 | `=` / `-` / `Shift+Z` | Acercar / alejar / ajustar el timeline |
 | `Ctrl+=` / `Ctrl+-` | Agrandar / achicar las pistas de video |
-| `Alt+=` / `Alt+-` | Agrandar / achicar las pistas de audio |
+| `Alt++` / `Alt+-` | Agrandar / achicar las pistas de audio |
 | `Ctrl+\|` | Pantalla completa (la tecla de arriba a la izquierda) |
 
 En el timeline: la rueda lo recorre a los lados y `Ctrl`+rueda hace zoom sin

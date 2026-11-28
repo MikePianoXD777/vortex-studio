@@ -122,7 +122,7 @@ class WorkspaceBar(QWidget):
             boton.setCursor(Qt.PointingHandCursor)
             boton.setFocusPolicy(Qt.NoFocus)
             boton.setToolTip(f"Espacio de trabajo «{nombre}»"
-                             + (f"  ·  Alt+Mayús+{numero}" if numero <= SHORTCUT_COUNT else ""))
+                             + (f"  ·  Alt+{numero}" if numero <= SHORTCUT_COUNT else ""))
             boton.clicked.connect(lambda _=False, n=nombre: self.chosen.emit(n))
             self._group.addButton(boton)
             self._row.addWidget(boton)
@@ -480,7 +480,7 @@ class Workspaces(QObject):
     # --- menú Ventana ---------------------------------------------------
 
     def build_menu(self, menu) -> None:
-        """Ventana → Espacios de trabajo, con los seis atajos Alt+Mayús+1…6."""
+        """Ventana → Espacios de trabajo, con los seis atajos Alt+1…6."""
         m = self.main
         sub = menu.addMenu("&Espacios de trabajo")
         self.actions = []

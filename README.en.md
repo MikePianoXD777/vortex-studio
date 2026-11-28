@@ -282,8 +282,9 @@ stored in `atajos.json`, in the system config folder
 it's AltGr on Latin American keyboards — nor two actions on the same key.
 
 The defaults are **Premiere Pro's**: if you come from Premiere, you edit by
-muscle memory. Where Premiere uses `Ctrl+Alt`, the closest key is used
-instead. Used to the old ones? In the same dialog, **Layout → Vortex
+muscle memory. Where Premiere uses `Ctrl+Alt` (AltGr on Latin American
+keyboards) or `Alt+Shift` (it switches the keyboard language on Windows and
+Vortexine's OS), the closest key is used instead. Used to the old ones? In the same dialog, **Layout → Vortex
 classic** brings them back in one click.
 
 | File | |
@@ -294,7 +295,7 @@ classic** brings them back in one click.
 | `Ctrl+M` | Export media |
 | `Ctrl+Shift+E` | Export the current frame to PNG |
 | `Ctrl+B` | New folder in the Project panel |
-| `Alt+Shift+1` … `6` | Workspace: Editing, Color, Audio, Effects, Graphics, Assembly |
+| `Alt+1` … `6` | Workspace: Editing, Color, Audio, Effects, Graphics, Assembly |
 
 | Tools | |
 |---|---|
@@ -319,7 +320,7 @@ classic** brings them back in one click.
 | `Alt+,` / `Alt+.` | Slip the content one frame back / forward |
 | `Alt+←` / `Alt+→` | Nudge the clip one frame |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste clips |
-| `Ctrl+Shift+V` / `Alt+Shift+V` | Paste insert / paste attributes |
+| `Ctrl+Shift+V` / `Shift+V` | Paste insert / paste attributes |
 | `Ctrl+A` / `Ctrl+Shift+A` | Select all / deselect all |
 | `Ctrl+L` | Link or unlink video and audio |
 | `Ctrl+Shift+N` | Nest the selection into a sequence |
@@ -329,7 +330,7 @@ classic** brings them back in one click.
 | `Ctrl+R` | Speed/duration |
 | `G` | Audio gain |
 | `Ctrl+Shift+F` | Freeze the current frame |
-| `Alt+Shift+K` / `Shift+K` | Keyframe everything / keyframe editor |
+| `Alt+K` / `Shift+K` | Keyframe everything / keyframe editor |
 | `Ctrl+Shift+P` | Picture in picture |
 | `Ctrl+T` / `Ctrl+Shift+T` | Insert text / subtitle |
 | `Ctrl+/` | Keyboard shortcuts |
@@ -349,13 +350,13 @@ classic** brings them back in one click.
 | `Ctrl+Shift+I` / `Ctrl+Shift+O` / `Ctrl+Shift+X` | Clear in / out / both |
 | `M` | Add marker (on an existing one, edits it: name, note and color) |
 | `Shift+M` / `Ctrl+Shift+M` | Next / previous marker |
-| `Alt+Shift+M` | Marker inside the selected clip |
+| `Shift+X` | Marker inside the selected clip |
 | `Enter` | Render the zone (between marks, or everything) |
 | `1` `2` `3` `4` | Cut to that camera in a multicam |
 | `S` | Timeline snapping |
 | `=` / `-` / `Shift+Z` | Zoom in / out / fit the timeline |
 | `Ctrl+=` / `Ctrl+-` | Taller / shorter video tracks |
-| `Alt+=` / `Alt+-` | Taller / shorter audio tracks |
+| `Alt++` / `Alt+-` | Taller / shorter audio tracks |
 | `Ctrl+\|` | Full screen (the key at the top left) |
 
 On the timeline: the wheel scrolls it sideways and `Ctrl`+wheel zooms

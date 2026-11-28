@@ -33,14 +33,16 @@ by muscle memory: the same keys, the same tools and the same panels. Your
 - **J/K/L with sound:** each `J` or `L` goes faster (1×, 2×, 4×), `Shift`
   makes it slow motion, and the audio plays at that speed, backwards too.
 - **Tracks like Premiere's:** add, delete and rename tracks, change their
-  height (`Ctrl+=`/`Ctrl+-` for video, `Alt+=`/`Alt+-` for audio), minimize
+  height (`Ctrl+=`/`Ctrl+-` for video, `Alt++`/`Alt+-` for audio), minimize
   or expand them all, and see thumbnails on clips. Right-click a gap →
   Ripple delete closes it.
 - **Playback resolution** for the monitor (Full, 1/2, 1/4, 1/8): it renders
   smaller while playing so it stays smooth, and shows the full frame when
   paused. Export is always at full resolution.
 - **Paste insert** (`Ctrl+Shift+V`) makes room instead of overwriting.
-- **Premiere's shortcuts by default.** The shortcuts dialog has
+- **Premiere's shortcuts by default.** Where Premiere uses `Ctrl+Alt` or
+  `Alt+Shift`, which many keyboards never deliver, the closest key is used.
+  The shortcuts dialog has
   **Layout → Vortex classic** to go back to the old ones.
 
 ### Design: motion graphics like After Effects
@@ -64,7 +66,7 @@ by muscle memory: the same keys, the same tools and the same panels. Your
 ### Workspaces and project
 
 - **Workspaces like Premiere's:** Editing, Color, Audio, Effects, Graphics
-  and Assembly, with `Alt+Shift+1` to `6` or from the top bar. Arrange the
+  and Assembly, with `Alt+1` to `6` or from the top bar. Arrange the
   panels your way and save them to the workspace, or as a new one; "Restore
   the defaults" brings them back as they came.
 - **Folders in the Project panel** (`Ctrl+B`), with instant search and

@@ -12,6 +12,9 @@ sistema, y se valida al cargarlo:
 - una tecla que no existe se ignora y se queda la de fábrica;
 - nada con `Ctrl+Alt`, que en teclado latinoamericano es AltGr: escribir
   una `@` dispararía el atajo;
+- los de fábrica tampoco usan `Alt+Mayús`: en Windows y en Vortexine's OS
+  (`grp:alt_shift_toggle`) esa combinación cambia el idioma del teclado y la
+  app nunca recibe la Mayús;
 - nunca dos acciones con la misma tecla.
 
 Un archivo mal escrito nunca impide abrir el editor: se avisa en la barra de
@@ -92,7 +95,7 @@ DEFAULTS: dict[str, tuple[str, str]] = {
     "editar.cortar_copia": ("Cortar al portapapeles", "Ctrl+X"),
     "editar.pegar": ("Pegar", "Ctrl+V"),
     "editar.pegar_insertar": ("Pegar e insertar", "Ctrl+Shift+V"),
-    "editar.pegar_atributos": ("Pegar atributos", "Alt+Shift+V"),
+    "editar.pegar_atributos": ("Pegar atributos", "Shift+V"),
     "editar.seleccionar_todo": ("Seleccionar todo", "Ctrl+A"),
     "editar.deseleccionar": ("Anular la selección", "Ctrl+Shift+A"),
     "editar.enlazar": ("Enlazar o desenlazar", "Ctrl+L"),
@@ -130,7 +133,7 @@ DEFAULTS: dict[str, tuple[str, str]] = {
     "clip.congelar": ("Congelar cuadro", "Ctrl+Shift+F"),
     "clip.velocidad": ("Velocidad/duración…", "Ctrl+R"),
     "clip.ganancia": ("Ganancia de audio…", "G"),
-    "clip.keyframe": ("Poner keyframe de todo", "Alt+Shift+K"),
+    "clip.keyframe": ("Poner keyframe de todo", "Alt+K"),
     "clip.keyframes": ("Editor de keyframes", "Shift+K"),
 
     "capa.pip": ("Cuadro dentro de cuadro", "Ctrl+Shift+P"),
@@ -173,7 +176,7 @@ DEFAULTS: dict[str, tuple[str, str]] = {
     "marcar.quitar": ("Quitar marcas", "Ctrl+Shift+X"),
     "marcar.marcador": ("Poner marcador (otra vez: editarlo)", "M"),
     "marcar.marcador_nombre": ("Editar marcador", ""),
-    "marcar.marcador_clip": ("Poner marcador en el clip", "Alt+Shift+M"),
+    "marcar.marcador_clip": ("Poner marcador en el clip", "Shift+X"),
     "marcar.siguiente": ("Marcador siguiente", "Shift+M"),
     "marcar.anterior": ("Marcador anterior", "Ctrl+Shift+M"),
     "marcar.borrar": ("Borrar marcadores", ""),
@@ -194,22 +197,25 @@ DEFAULTS: dict[str, tuple[str, str]] = {
     "ver.ajustar": ("Ajustar timeline (que quepa todo)", "Shift+Z"),
     "ver.acercar": ("Acercar el timeline", "="),
     "ver.alejar": ("Alejar el timeline", "-"),
-    # Alto de las pistas: Ctrl para video y Alt para audio (Mayús+= no llega: Qt recibe Shift+Plus).
+    # Alto de las pistas: Ctrl para video y Alt para audio (Mayús+= no llega: Qt recibe
+    # Shift+Plus). La de audio es Alt++: en teclado latino el = pide Mayús, y Alt+Mayús
+    # cambia el idioma del teclado; el + va sin Mayús.
     "ver.pistas_video_mas": ("Agrandar las pistas de video", "Ctrl+="),
     "ver.pistas_video_menos": ("Achicar las pistas de video", "Ctrl+-"),
-    "ver.pistas_audio_mas": ("Agrandar las pistas de audio", "Alt+="),
+    "ver.pistas_audio_mas": ("Agrandar las pistas de audio", "Alt++"),
     "ver.pistas_audio_menos": ("Achicar las pistas de audio", "Alt+-"),
     "ver.minimizar_pistas": ("Minimizar todas las pistas", ""),
     "ver.expandir_pistas": ("Expandir todas las pistas", ""),
 
-    # Espacios de trabajo, como en Premiere: Alt+Shift+1…6 (sin Ctrl+Alt, que
-    # en teclado latinoamericano es AltGr). Ver `ui/workspaces.py`.
-    "ventana.espacio_1": ("Espacio de trabajo 1 (Edición)", "Alt+Shift+1"),
-    "ventana.espacio_2": ("Espacio de trabajo 2 (Color)", "Alt+Shift+2"),
-    "ventana.espacio_3": ("Espacio de trabajo 3 (Audio)", "Alt+Shift+3"),
-    "ventana.espacio_4": ("Espacio de trabajo 4 (Efectos)", "Alt+Shift+4"),
-    "ventana.espacio_5": ("Espacio de trabajo 5 (Gráficos)", "Alt+Shift+5"),
-    "ventana.espacio_6": ("Espacio de trabajo 6 (Montaje)", "Alt+Shift+6"),
+    # Espacios de trabajo: Premiere usa Alt+Mayús+1…6, pero Alt+Mayús cambia el
+    # idioma del teclado (Windows, Vortexine's OS) y la Mayús nunca llega. Alt+1…6
+    # es lo más parecido. Ver `ui/workspaces.py`.
+    "ventana.espacio_1": ("Espacio de trabajo 1 (Edición)", "Alt+1"),
+    "ventana.espacio_2": ("Espacio de trabajo 2 (Color)", "Alt+2"),
+    "ventana.espacio_3": ("Espacio de trabajo 3 (Audio)", "Alt+3"),
+    "ventana.espacio_4": ("Espacio de trabajo 4 (Efectos)", "Alt+4"),
+    "ventana.espacio_5": ("Espacio de trabajo 5 (Gráficos)", "Alt+5"),
+    "ventana.espacio_6": ("Espacio de trabajo 6 (Montaje)", "Alt+6"),
 }
 
 # La distribución de antes de la 2.1, para quien ya se la sabía. Solo lo que
