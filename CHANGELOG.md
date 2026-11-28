@@ -12,6 +12,120 @@ compatibilidad: lo que guardes en un `.vortex` abre en todas las `1.x`.
 
 Nada todavía.
 
+## [2.1.0] — 2026-11-27
+
+**Hecho Premiere Pro.** Si vienes de Premiere, abres Vortex Studio y editas con
+las manos: las mismas teclas, las mismas herramientas y los mismos paneles. Tus
+proyectos `.vortex` abren igual y los atajos de antes siguen a un clic.
+
+### Edición
+
+- **Las herramientas de Premiere:** rizo (`B`), rodante (`N`), ajuste de
+  velocidad (`R`), deslizar (`U`), selección de pista hacia adelante (`A`),
+  mano (`H`) y zoom (`Z`), además de selección, cuchilla y slip.
+- **Recortes de Premiere:** `Q` y `W` recortan con rizo hasta el playhead, `E`
+  extiende la edición, elevar (`;`) y extraer (`'`) quitan lo que hay entre
+  las marcas, con o sin hueco. Las pistas de destino y el bloqueo de
+  sincronía se respetan, y lo enlazado se edita junto.
+- **Monitor de origen:** doble clic en un medio lo abre con sus propias marcas;
+  `,` inserta y `.` sobrescribe en la secuencia. `F` busca el fotograma que
+  coincide y `Shift+R`, al revés.
+- **J/K/L con sonido:** cada `J` o `L` va más rápido (1×, 2×, 4×), `Shift`
+  los hace ir en cámara lenta y el audio se oye a esa velocidad, también
+  hacia atrás.
+- **Pistas como en Premiere:** agrega, quita y renombra pistas, cambia su
+  alto (`Ctrl+=`/`Ctrl+-` las de video, `Alt++`/`Alt+-` las de audio),
+  minimízalas o expándelas todas, y mira miniaturas sobre los clips.
+  Clic derecho en un hueco → Eliminar con rizo lo cierra.
+- **Resolución de reproducción** del monitor (Completa, 1/2, 1/4, 1/8): al
+  reproducir se calcula más pequeño para que vaya fluido, y en pausa el
+  cuadro se ve completo. Exportar siempre sale a resolución completa.
+- **Pegar e insertar** (`Ctrl+Shift+V`) abre espacio en lugar de pisar.
+- **Los atajos de Premiere de fábrica.** Donde Premiere usa `Ctrl+Alt` o
+  `Alt+Mayús`, que en muchos teclados no llegan, va la tecla más parecida.
+  El diálogo de atajos tiene
+  **Distribución → Vortex clásico** para volver a los de antes.
+
+### Diseño: gráficos animados como en After Effects
+
+- **Modo Diseño** (menú Diseño → Abrir Diseño): composiciones con capas de
+  Vortex Photo —texto, formas, fotos— que se animan en una línea de tiempo
+  de capas con cronómetro, keyframes y editor de curvas. Emparentar capas,
+  punto de anclaje y movimiento subpíxel.
+- **Animaciones de un clic** de entrada y salida, escalonado por letra,
+  palabra o renglón, contador de números y animador de texto. «Convertir en
+  keyframes» las vuelve editables a mano.
+- **15 plantillas de fábrica** (títulos, tercios inferiores, rótulos…) y
+  «Mis plantillas» para guardar las tuyas.
+- **Gráficos esenciales** en el editor de video: la composición es un clip
+  del timeline, se editan su texto, colores, fuente y tamaño desde el panel sin salir de
+  la edición, y doble clic la abre en Diseño. Los cambios se ven al
+  instante en la secuencia.
+- Las fotos grandes se guardan reducidas dentro del proyecto: un `.vortex`
+  con una foto de 3000×2000 pasó de 33 MB a 2 MB.
+
+### Espacios y proyecto
+
+- **Espacios de trabajo como en Premiere:** Edición, Color, Audio, Efectos,
+  Gráficos y Montaje, con `Alt+1` a `6` o desde la barra de arriba.
+  Acomoda los paneles a tu gusto y guárdalo en el espacio, o como uno nuevo;
+  «Restaurar los de fábrica» los regresa como venían.
+- **Carpetas en el panel Proyecto** (`Ctrl+B`), con búsqueda al instante y
+  «Mover a». Fluido aunque tengas cientos de medios, y deshacer va paso por
+  paso.
+
+### Efectos y color
+
+- **Controles de efectos** como en Premiere: cada propiedad con su
+  cronómetro y una mini línea de tiempo de keyframes al lado.
+- **Bandas de volumen y opacidad** en los clips del timeline: se arrastran
+  para cambiar el nivel, y `Ctrl`+clic pone o quita un keyframe.
+- **Máscaras libres con la pluma** (`P`): trazados bezier sobre el monitor,
+  con calado, expansión, invertir, varias máscaras con modo y trazado
+  animado.
+- **Lumetri Color:** corrección básica, creativa, curvas con puntos, ruedas
+  de color, HSL secundario, cuentagotas y Auto.
+- **Biblioteca de transiciones:** empujar, deslizar, barrido, iris, zoom,
+  desenfoque, giro, reloj, película y destello, en el panel Efectos. Hay
+  una transición por defecto para video y otra para audio (`Ctrl+D`,
+  `Ctrl+Shift+D`, `Shift+D`).
+
+### Audio
+
+- **Mezclador de pistas** con paneo, nivel y Master.
+- **Ganancia de audio** (`G`) y **Audio esencial**: diálogo, música, efectos
+  y ambiente con sus ajustes listos.
+
+### Texto
+
+- **Voz a texto local** (sin internet): el panel Texto transcribe, deja editar
+  el video borrando palabras y crea subtítulos.
+
+### Exportar
+
+- **Exportar como Media Encoder** (`Ctrl+M`): los presets de Premiere,
+  codificación por la tarjeta NVIDIA (NVENC) con caída a software, y GIF en
+  dos pasadas con mejor color.
+
+### Arreglos
+
+- La cruzada ya no se oscurece a la mitad.
+- Las transiciones usan el material de más del archivo en el cruce y tienen
+  piso y tope de duración.
+- El medidor de audio sigue a la reproducción a cualquier velocidad.
+- **La ventana cabe en una pantalla de 1920** con cualquier espacio de
+  trabajo: el inspector ya no se sale ni se esconde el botón Exportar. Con
+  poco espacio, las barras del timeline y de reproducción se compactan.
+- La barra de estado dice qué herramienta está activa.
+- «Importa un video para empezar» solo sale con el proyecto vacío; en un
+  hueco de la secuencia se ve negro.
+- Deshacer Elevar o Extraer devuelve las marcas de entrada y salida.
+- «Agregar a la secuencia» de Diseño ya no pisa al gráfico anterior: usa una
+  pista libre o crea una.
+- La ventana de Diseño se cierra con `Esc` o `Ctrl+W`.
+- Importar (`Ctrl+I`) deja elegir varios archivos, y los diálogos de Qt
+  salen en español.
+
 ## [2.0.0] — 2026-11-08
 
 **Vortex Photo: ahora también editas fotos.** Al abrir, la tarjeta **Fotos** ya

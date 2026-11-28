@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import math
 import os
 import uuid
@@ -24,14 +25,18 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from vortex_studio.model.design_clip import CompClip, clean_overrides
 from vortex_studio.model import keyframes as kf
+from vortex_studio.model.audio_essential import EssentialSound
 from vortex_studio.model.audio_fx import AudioFx
 from vortex_studio.model.chroma import ChromaKey
 from vortex_studio.model.color import INPUT_SPACES, ColorAdjust
+from vortex_studio.model.lumetri import LIMITS, Lumetri
 from vortex_studio.model.plugins import clean_effects
 from vortex_studio.model.curves import Curves
 from vortex_studio.model.mask import Mask
 from vortex_studio.model.multicam import MulticamClip
+from vortex_studio.model.bins import Organizer
 from vortex_studio.model.media import MediaInfo, library_key
 from vortex_studio.model.overlays import AdjustmentLayer, ImageOverlay, Title
 from vortex_studio.model.project import (
@@ -60,7 +65,7 @@ from vortex_studio.model.transform import Transform
 FORMAT_VERSION = 6
 EXTENSION = ".vortex"
 
-KINDS = ("clip", "anidada", "multicam", "imagen", "texto", "ajuste")
+KINDS = ("clip", "anidada", "multicam", "imagen", "texto", "ajuste", "diseno")
 TRACK_KINDS = ("video", "audio", "texto")
 MIN_DURATION = 1.0 / 30.0       # lo mínimo que se le deja a un elemento dañado
 
@@ -145,6 +150,13 @@ def _sane(item) -> None:
         item.speed = min(SPEED_MAX, abs(_number(item.speed, 1.0)))
         item.gain = _number(item.gain, 1.0, 0.0)
         item.dissolve = _number(item.dissolve, 0.0, 0.0)
+        # Tipo y dirección de la transición: texto de la lista, o la cruzada.
+        from vortex_studio.model import transitions as _tr
+        if not isinstance(item.transition, str) or item.transition not in (
+                _tr.TRANSITIONS + _tr.AUDIO_KINDS):
+            item.transition = _tr.CROSS
+        item.transition_dir = (_tr.valid_direction(item.transition, item.transition_dir)
+                               if isinstance(item.transition_dir, str) else "")
         item.markers = list(item.markers) if isinstance(item.markers, list) else []
         if item.interpolation not in SAMPLINGS:
             item.interpolation = SAMPLE_NEAREST
@@ -199,6 +211,10 @@ def item_to_dict(item: Any, base: Path | None = None) -> dict:
             # El LUT viaja con el proyecto igual que el material: relativo si
             # está junto al proyecto.
             data["color"]["lut"] = _write_path(Path(item.color.lut), base)
+    elif isinstance(item, CompClip):
+        # Un clip de composición del modo Diseño. Ver `design/clip.py`.
+        data["tipo"] = "diseno"
+        data["source"] = ""
     elif isinstance(item, ImageOverlay):
         data["tipo"] = "imagen"
         data["source"] = _write_path(item.source, base)
@@ -226,15 +242,59 @@ def _color(raw: dict | None, base: Path | None = None) -> ColorAdjust | None:
         return None
     raw = dict(raw)
     curva = raw.pop("curves", None)
+    lumetri = raw.pop("lumetri", None)
     if raw.get("lut"):
         raw["lut"] = str(_read_path(str(raw["lut"]), base))
     adjust = ColorAdjust(**_fields(ColorAdjust, raw))
     if curva:
         adjust.curves = Curves(**_fields(Curves, curva))
+    if isinstance(lumetri, dict):
+        adjust.lumetri = _lumetri(lumetri)
     adjust.effects = clean_effects(adjust.effects)
     if adjust.input_space not in INPUT_SPACES:
         adjust.input_space = ""
     return adjust
+
+
+def _lumetri(raw: dict) -> Lumetri:
+    """Reconstruye Lumetri; lo que falte o venga raro se queda en su neutro."""
+    datos = _fields(Lumetri, raw)
+    for nombre in ("hsl_on", "hsl_show_mask"):
+        if nombre in datos:
+            datos[nombre] = bool(datos[nombre])
+    for nombre, valor in list(datos.items()):
+        if nombre == "rgb_curves":
+            limpio = {}
+            for k, pts in (valor.items() if isinstance(valor, dict) else []):
+                if k in ("m", "r", "g", "b"):
+                    limpio[k] = _points(pts)
+            datos[nombre] = limpio
+        elif nombre in ("hue_sat", "hue_hue", "hue_lum", "luma_sat"):
+            datos[nombre] = _points(valor)
+        elif nombre not in ("hsl_on", "hsl_show_mask"):
+            try:
+                numero = float(valor)
+            except (TypeError, ValueError):
+                numero = float("nan")
+            if not math.isfinite(numero):
+                del datos[nombre]           # NaN o inf: vale el neutro
+                continue
+            lo, hi = LIMITS.get(nombre, (-1e6, 1e6))
+            datos[nombre] = min(hi, max(lo, numero))
+    return Lumetri(**datos)
+
+
+def _points(raw) -> list:
+    salida = []
+    for p in raw if isinstance(raw, (list, tuple)) else []:
+        try:
+            x, y = float(p[0]), float(p[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if not (math.isfinite(x) and math.isfinite(y)):
+            continue
+        salida.append([min(1.0, max(0.0, x)), min(1.0, max(0.0, y))])
+    return salida
 
 
 def item_from_dict(data: dict, base: Path | None = None) -> Any:
@@ -259,6 +319,7 @@ def item_from_dict(data: dict, base: Path | None = None) -> Any:
         color = _color(data.pop("color", None), base)
         chroma = data.pop("chroma", None)
         audio_fx = data.pop("audio_fx", None)
+        essential = data.pop("essential", None)
         if kind == "multicam":
             data["source"] = Path("")
             item = MulticamClip(**_fields(MulticamClip, data))
@@ -275,6 +336,14 @@ def item_from_dict(data: dict, base: Path | None = None) -> Any:
             item.chroma = ChromaKey(**_fields(ChromaKey, chroma))
         if isinstance(audio_fx, dict):
             item.audio_fx = AudioFx(**_fields(AudioFx, audio_fx))
+        if isinstance(essential, dict):
+            item.essential = EssentialSound(**_fields(EssentialSound, essential))
+    elif kind == "diseno":
+        data["source"] = Path("")
+        data["overrides"] = clean_overrides(data.get("overrides"))
+        item = CompClip(**_fields(CompClip, data))
+        item.comp_id = str(item.comp_id or "")
+        item.in_point = _number(item.in_point, 0.0, 0.0)
     elif kind == "imagen":
         data["source"] = _read_path(str(data.get("source") or ""), base)
         item = ImageOverlay(**_fields(ImageOverlay, data))
@@ -289,7 +358,7 @@ def item_from_dict(data: dict, base: Path | None = None) -> Any:
     if isinstance(transform, dict) and hasattr(item, "transform"):
         item.transform = Transform(**_fields(Transform, transform))
     if isinstance(mask, dict) and hasattr(item, "mask"):
-        item.mask = Mask(**_fields(Mask, mask))
+        item.mask = Mask.from_dict(mask)
     if markers and hasattr(item, "markers"):
         item.markers = _markers(markers)
     _sane(item)
@@ -333,12 +402,18 @@ def sequence_to_dict(sequence: Sequence, base: Path | None = None) -> dict:
                 "muted": track.muted,
                 "solo": track.solo,
                 "role": track.role,
+                "target": track.target,
+                "volume_db": track.volume_db,
+                "pan": track.pan,
+                "height": track.height,
+                "custom_name": track.custom_name,
                 "clips": [item_to_dict(c, base) for c in track.clips],
             }
             for track in sequence.tracks
         ],
         "markers": [asdict(m) for m in sequence.markers],
         "duck_depth": sequence.duck_depth,
+        "master_db": sequence.master_db,
     }
 
 
@@ -377,12 +452,18 @@ def sequence_from_dict(data: dict, base: Path | None = None) -> Sequence:
             muted=bool(track.get("muted", False)),
             solo=bool(track.get("solo", False)),
             role=str(track.get("role", "Normal")),
+            target=bool(track.get("target", True)),
+            volume_db=_number(track.get("volume_db"), 0.0, -120.0, 6.0),
+            pan=_number(track.get("pan"), 0.0, -1.0, 1.0),
+            height=int(_number(track.get("height"), 40, 20, 240)),
+            custom_name=bool(track.get("custom_name", False)),
         ))
     for pista in pistas:
         pista.clips.sort(key=lambda c: c.start)
     sequence.tracks = pistas
     sequence.markers = _markers(data.get("markers"))
     sequence.duck_depth = _number(data.get("duck_depth"), 12.0, 0.0, 60.0)
+    sequence.master_db = _number(data.get("master_db"), 0.0, -120.0, 6.0)
     return sequence
 
 
@@ -504,7 +585,19 @@ def project_to_dict(project: Project, base: Path | None = None) -> dict:
         "activa": project.active.id,
         "media": media_to_list(project.media, base),
         "version_base": project.version_base,
+        "organizacion": project.organizer.to_dict(),
+        **_design_to_dict(project),
     }
+
+
+def _design_to_dict(project: Project) -> dict:
+    """Las composiciones del modo Diseño, con sus imágenes. Sin composiciones
+    no se escribe nada: el archivo queda idéntico al de antes."""
+    if not project.comps:
+        return {}
+    from vortex_studio.design.io import pack
+
+    return {"diseno": pack(project.comps)}
 
 
 def project_from_dict(data: dict, base: Path | None = None) -> Project:
@@ -518,7 +611,31 @@ def project_from_dict(data: dict, base: Path | None = None) -> Project:
     project.media = media_from_list(data.get("media", []), base)
     project.active_id = str(data.get("activa") or "")
     project.version_base = str(data.get("version_base") or "")
+    # Los proyectos viejos no traen carpetas: todo en la raíz.
+    project.organizer = Organizer.from_dict(data.get("organizacion"))
+    if data.get("diseno"):
+        from vortex_studio.design.io import unpack
+
+        project.comps = unpack(data["diseno"])
+    _check_comp_clips(project)
     return project
+
+
+def _check_comp_clips(project: Project) -> list[CompClip]:
+    """Los clips de gráfico cuya composición no vino en el proyecto.
+
+    No se quitan: conservan su lugar y su duración en el timeline, y al
+    pintarse dicen «Composición no encontrada» (ver `ui/renderer.py`). Se
+    apunta en el registro para que se sepa por qué.
+    """
+    conocidas = {c.id for c in project.comps}
+    huerfanos = [c for s in project.sequences for t in s.tracks for c in t.clips
+                 if isinstance(c, CompClip) and c.comp_id not in conocidas]
+    for clip in huerfanos:
+        logging.getLogger(__name__).warning(
+            "El gráfico «%s» apunta a una composición que no está en el proyecto (%s)",
+            clip.comp_name or "sin nombre", clip.comp_id or "sin id")
+    return huerfanos
 
 
 def save_project(project: Project, path: str | Path) -> Path:

@@ -78,7 +78,7 @@ def test_la_herramienta_se_elige_con_y(ventana):
     assert accion.shortcut().toString() == "Y"
     accion.trigger()
     assert ventana.timeline.tool == TOOL_SLIP
-    assert "Deslizar" in ventana.statusBar().currentMessage()
+    assert "Desplazar (slip)" in ventana.statusBar().currentMessage()
 
 
 def test_arrastrar_a_la_derecha_muestra_material_de_antes(ventana, media):

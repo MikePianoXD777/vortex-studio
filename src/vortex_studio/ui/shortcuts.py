@@ -12,6 +12,9 @@ sistema, y se valida al cargarlo:
 - una tecla que no existe se ignora y se queda la de fábrica;
 - nada con `Ctrl+Alt`, que en teclado latinoamericano es AltGr: escribir
   una `@` dispararía el atajo;
+- los de fábrica tampoco usan `Alt+Mayús`: en Windows y en Vortexine's OS
+  (`grp:alt_shift_toggle`) esa combinación cambia el idioma del teclado y la
+  app nunca recibe la Mayús;
 - nunca dos acciones con la misma tecla.
 
 Un archivo mal escrito nunca impide abrir el editor: se avisa en la barra de
@@ -28,6 +31,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QHBoxLayout,
@@ -56,79 +60,126 @@ GROUPS = {
     "marcar": "Marcar",
     "multicam": "Multicámara",
     "ver": "Ver",
+    "ventana": "Ventana",
 }
 
 # clave -> (nombre que ve el usuario, tecla de fábrica). El orden es el de
 # los menús, y es el orden en que aparecen en el editor de atajos.
+#
+# Las teclas de fábrica son **las de Premiere Pro**: quien viene de Premiere
+# edita con las manos sin aprender nada (J/K/L, Q/W, B/N/R/U, `,` y `.`, `;`
+# y `'`, Ctrl+K, Ctrl+D…). Donde Premiere usa Ctrl+Alt —que en teclado
+# latinoamericano es AltGr— va la tecla más parecida sin Ctrl+Alt. Los de
+# antes siguen a un clic: la distribución «Vortex clásico» (`CLASSIC`).
 DEFAULTS: dict[str, tuple[str, str]] = {
     "archivo.nuevo": ("Nuevo proyecto", "Ctrl+N"),
     "archivo.abrir": ("Abrir proyecto", "Ctrl+O"),
     "archivo.guardar": ("Guardar", "Ctrl+S"),
     "archivo.guardar_como": ("Guardar como", "Ctrl+Shift+S"),
     "archivo.importar": ("Importar", "Ctrl+I"),
-    "archivo.exportar_video": ("Exportar video", "Ctrl+E"),
+    "archivo.nueva_carpeta": ("Nueva carpeta en el panel Proyecto", "Ctrl+B"),
+    "archivo.exportar_video": ("Exportar medios", "Ctrl+M"),
     "archivo.exportar_cuadro": ("Exportar cuadro", "Ctrl+Shift+E"),
     "archivo.salir": ("Salir", "Ctrl+Q"),
 
     "editar.deshacer": ("Deshacer", "Ctrl+Z"),
     "editar.rehacer": ("Rehacer", "Ctrl+Shift+Z"),
-    "editar.cortar": ("Cortar en el playhead", "Ctrl+K"),
-    "editar.dividir": ("Dividir en el playhead", "S"),
-    "editar.slip_atras": ("Deslizar contenido un cuadro atrás", "Alt+,"),
-    "editar.slip_adelante": ("Deslizar contenido un cuadro adelante", "Alt+."),
-    "editar.duplicar": ("Duplicar", "Ctrl+D"),
+    "editar.cortar": ("Agregar edición (cortar en el playhead)", "Ctrl+K"),
+    "editar.dividir": ("Agregar edición a todas las pistas", "Ctrl+Shift+K"),
+    "editar.slip_atras": ("Desplazar contenido un cuadro atrás", "Alt+,"),
+    "editar.slip_adelante": ("Desplazar contenido un cuadro adelante", "Alt+."),
+    "editar.empujar_atras": ("Mover el clip un cuadro a la izquierda", "Alt+Left"),
+    "editar.empujar_adelante": ("Mover el clip un cuadro a la derecha", "Alt+Right"),
+    "editar.duplicar": ("Duplicar", ""),
     "editar.copiar": ("Copiar", "Ctrl+C"),
     "editar.cortar_copia": ("Cortar al portapapeles", "Ctrl+X"),
     "editar.pegar": ("Pegar", "Ctrl+V"),
-    "editar.pegar_atributos": ("Pegar atributos", "Ctrl+Shift+V"),
+    "editar.pegar_insertar": ("Pegar e insertar", "Ctrl+Shift+V"),
+    "editar.pegar_atributos": ("Pegar atributos", "Shift+V"),
+    "editar.seleccionar_todo": ("Seleccionar todo", "Ctrl+A"),
+    "editar.deseleccionar": ("Anular la selección", "Ctrl+Shift+A"),
     "editar.enlazar": ("Enlazar o desenlazar", "Ctrl+L"),
     "editar.anidar": ("Anidar la selección en una secuencia", "Ctrl+Shift+N"),
     "editar.eliminar": ("Eliminar", "Del"),
-    "editar.eliminar_hueco": ("Eliminar y cerrar hueco", "Shift+Del"),
+    "editar.eliminar_hueco": ("Eliminar con rizo (cerrar hueco)", "Shift+Del"),
+    "editar.recortar_previo": ("Recortar con rizo el corte anterior hasta el playhead", "Q"),
+    "editar.recortar_siguiente": ("Recortar con rizo el corte siguiente hasta el playhead", "W"),
+    "editar.extender": ("Extender la edición seleccionada hasta el playhead", "E"),
+    "editar.insertar": ("Insertar (desde el monitor de origen)", ","),
+    "editar.sobrescribir": ("Sobrescribir (desde el monitor de origen)", "."),
+    "editar.elevar": ("Elevar (quitar entre marcas, deja el hueco)", ";"),
+    "editar.extraer": ("Extraer (quitar entre marcas, cierra el hueco)", "'"),
+    "editar.coincidir": ("Coincidir fotograma (abrir en el monitor de origen)", "F"),
+    "editar.coincidir_inverso": ("Coincidir fotograma inverso", "Shift+R"),
     "editar.atajos": ("Atajos de teclado", "Ctrl+/"),
 
     "herramienta.seleccion": ("Herramienta de selección", "V"),
-    "herramienta.navaja": ("Herramienta navaja", "C"),
-    "herramienta.slip": ("Herramienta deslizar (slip)", "Y"),
+    "herramienta.adelante": ("Selección de pista hacia adelante", "A"),
+    "herramienta.ripple": ("Herramienta de edición de rizo (ripple)", "B"),
+    "herramienta.rolling": ("Herramienta de edición rodante (rolling)", "N"),
+    "herramienta.velocidad": ("Herramienta de ajuste de velocidad", "R"),
+    "herramienta.navaja": ("Herramienta cuchilla", "C"),
+    "herramienta.slip": ("Herramienta desplazar (slip)", "Y"),
+    "herramienta.slide": ("Herramienta deslizar (slide)", "U"),
+    "herramienta.mano": ("Herramienta mano", "H"),
+    "herramienta.zoom": ("Herramienta zoom", "Z"),
+    "herramienta.pluma": ("Herramienta pluma (máscara libre en el monitor)", "P"),
 
-    "clip.fundir": ("Fundir entrada y salida", "Ctrl+Shift+D"),
-    "clip.transicion": ("Transición cruzada", "Ctrl+Shift+A"),
+    "clip.fundir": ("Fundir entrada y salida", ""),
+    "clip.transicion": ("Aplicar la transición de video por defecto", "Ctrl+D"),
+    "clip.transicion_audio": ("Aplicar la transición de audio por defecto", "Ctrl+Shift+D"),
+    "clip.transiciones": ("Aplicar las transiciones por defecto (video y audio)", "Shift+D"),
     "clip.fundido_negro": ("Fundido a negro", "Ctrl+Shift+B"),
     "clip.congelar": ("Congelar cuadro", "Ctrl+Shift+F"),
-    "clip.keyframe": ("Poner keyframe de todo", "Ctrl+Shift+K"),
+    "clip.velocidad": ("Velocidad/duración…", "Ctrl+R"),
+    "clip.ganancia": ("Ganancia de audio…", "G"),
+    "clip.keyframe": ("Poner keyframe de todo", "Alt+K"),
     "clip.keyframes": ("Editor de keyframes", "Shift+K"),
 
     "capa.pip": ("Cuadro dentro de cuadro", "Ctrl+Shift+P"),
 
     "insertar.texto": ("Insertar texto", "Ctrl+T"),
     "insertar.subtitulo": ("Insertar subtítulo", "Ctrl+Shift+T"),
-    "insertar.imagen": ("Insertar imagen", "Ctrl+Shift+I"),
+    "insertar.imagen": ("Insertar imagen", ""),
 
-    "reproducir.play": ("Reproducir / pausar", "Space"),
-    "reproducir.lento": ("Más lento", "J"),
-    "reproducir.normal": ("Velocidad normal", "K"),
-    "reproducir.rapido": ("Más rápido", "Shift+L"),
-    "reproducir.repetir": ("Repetir", "L"),
+    "reproducir.play": ("Reproducir / detener", "Space"),
+    "reproducir.lento": ("Reproducir hacia atrás (más rápido cada vez)", "J"),
+    "reproducir.normal": ("Detener", "K"),
+    "reproducir.rapido": ("Reproducir hacia adelante (más rápido cada vez)", "L"),
+    "reproducir.lento_atras": ("Hacia atrás en cámara lenta", "Shift+J"),
+    "reproducir.lento_adelante": ("Hacia adelante en cámara lenta", "Shift+L"),
+    "reproducir.entrada_salida": ("Reproducir de la entrada a la salida", "Ctrl+Shift+Space"),
+    "reproducir.repetir": ("Repetir", ""),
     "reproducir.renderizar": ("Renderizar zona", "Return"),
 
     "navegar.cuadro_atras": ("Cuadro anterior", "Left"),
     "navegar.cuadro_adelante": ("Cuadro siguiente", "Right"),
-    "navegar.segundo_atras": ("Un segundo atrás", "Shift+Left"),
-    "navegar.segundo_adelante": ("Un segundo adelante", "Shift+Right"),
+    "navegar.cinco_atras": ("Cinco cuadros atrás", "Shift+Left"),
+    "navegar.cinco_adelante": ("Cinco cuadros adelante", "Shift+Right"),
+    "navegar.segundo_atras": ("Un segundo atrás", ""),
+    "navegar.segundo_adelante": ("Un segundo adelante", ""),
     "navegar.diez_atras": ("Diez segundos atrás", "Ctrl+Left"),
     "navegar.diez_adelante": ("Diez segundos adelante", "Ctrl+Right"),
+    "navegar.corte_anterior": ("Ir al corte anterior", "Up"),
+    "navegar.corte_siguiente": ("Ir al corte siguiente", "Down"),
+    "navegar.corte_anterior_todas": ("Ir al corte anterior (todas las pistas)", "Shift+Up"),
+    "navegar.corte_siguiente_todas": ("Ir al corte siguiente (todas las pistas)", "Shift+Down"),
     "navegar.inicio": ("Ir al inicio", "Home"),
     "navegar.final": ("Ir al final", "End"),
 
     "marcar.entrada": ("Marcar entrada", "I"),
     "marcar.salida": ("Marcar salida", "O"),
+    "marcar.clip": ("Marcar el clip", "X"),
+    "marcar.seleccion": ("Marcar la selección", "/"),
+    "marcar.quitar_entrada": ("Quitar la entrada", "Ctrl+Shift+I"),
+    "marcar.quitar_salida": ("Quitar la salida", "Ctrl+Shift+O"),
     "marcar.quitar": ("Quitar marcas", "Ctrl+Shift+X"),
-    "marcar.marcador": ("Poner marcador", "M"),
-    "marcar.marcador_nombre": ("Editar marcador", "Shift+M"),
-    "marcar.marcador_clip": ("Poner marcador en el clip", "Alt+Shift+M"),
-    "marcar.siguiente": ("Marcador siguiente", "Shift+Down"),
-    "marcar.anterior": ("Marcador anterior", "Shift+Up"),
-    "marcar.borrar": ("Borrar marcadores", "Ctrl+Shift+M"),
+    "marcar.marcador": ("Poner marcador (otra vez: editarlo)", "M"),
+    "marcar.marcador_nombre": ("Editar marcador", ""),
+    "marcar.marcador_clip": ("Poner marcador en el clip", "Shift+X"),
+    "marcar.siguiente": ("Marcador siguiente", "Shift+M"),
+    "marcar.anterior": ("Marcador anterior", "Ctrl+Shift+M"),
+    "marcar.borrar": ("Borrar marcadores", ""),
     "marcar.ir_entrada": ("Ir a la entrada", "Shift+I"),
     "marcar.ir_salida": ("Ir a la salida", "Shift+O"),
 
@@ -137,11 +188,86 @@ DEFAULTS: dict[str, tuple[str, str]] = {
     "multicam.camara_3": ("Cortar a la cámara 3", "3"),
     "multicam.camara_4": ("Cortar a la cámara 4", "4"),
 
-    "ver.pantalla_completa": ("Pantalla completa", "F"),
-    "ver.ajustar": ("Ajustar timeline", "Shift+Z"),
+    # La ` de Premiere es la tecla de arriba a la izquierda; en el teclado
+    # latinoamericano esa tecla da «|» (la ` ahí es una tecla muerta), y la \\
+    # pide AltGr. Por eso estas dos van en el mismo lugar físico que en
+    # Premiere pero con el carácter que de verdad manda el teclado.
+    "ver.pantalla_completa": ("Pantalla completa", "Ctrl+|"),
+    "ver.iman": ("Ajustar (imán) en el timeline", "S"),
+    "ver.ajustar": ("Ajustar timeline (que quepa todo)", "Shift+Z"),
     "ver.acercar": ("Acercar el timeline", "="),
     "ver.alejar": ("Alejar el timeline", "-"),
+    # Alto de las pistas: Ctrl para video y Alt para audio (Mayús+= no llega: Qt recibe
+    # Shift+Plus). La de audio es Alt++: en teclado latino el = pide Mayús, y Alt+Mayús
+    # cambia el idioma del teclado; el + va sin Mayús.
+    "ver.pistas_video_mas": ("Agrandar las pistas de video", "Ctrl+="),
+    "ver.pistas_video_menos": ("Achicar las pistas de video", "Ctrl+-"),
+    "ver.pistas_audio_mas": ("Agrandar las pistas de audio", "Alt++"),
+    "ver.pistas_audio_menos": ("Achicar las pistas de audio", "Alt+-"),
+    "ver.minimizar_pistas": ("Minimizar todas las pistas", ""),
+    "ver.expandir_pistas": ("Expandir todas las pistas", ""),
+
+    # Espacios de trabajo: Premiere usa Alt+Mayús+1…6, pero Alt+Mayús cambia el
+    # idioma del teclado (Windows, Vortexine's OS) y la Mayús nunca llega. Alt+1…6
+    # es lo más parecido. Ver `ui/workspaces.py`.
+    "ventana.espacio_1": ("Espacio de trabajo 1 (Edición)", "Alt+1"),
+    "ventana.espacio_2": ("Espacio de trabajo 2 (Color)", "Alt+2"),
+    "ventana.espacio_3": ("Espacio de trabajo 3 (Audio)", "Alt+3"),
+    "ventana.espacio_4": ("Espacio de trabajo 4 (Efectos)", "Alt+4"),
+    "ventana.espacio_5": ("Espacio de trabajo 5 (Gráficos)", "Alt+5"),
+    "ventana.espacio_6": ("Espacio de trabajo 6 (Montaje)", "Alt+6"),
 }
+
+# La distribución de antes de la 2.1, para quien ya se la sabía. Solo lo que
+# cambia; lo que choque con estas teclas queda sin atajo (ver `classic()`).
+CLASSIC: dict[str, str] = {
+    "archivo.exportar_video": "Ctrl+E",
+    "editar.cortar": "Ctrl+K",
+    "editar.dividir": "S",
+    "editar.duplicar": "Ctrl+D",
+    "editar.pegar_atributos": "Ctrl+Shift+V",
+    "herramienta.seleccion": "V",
+    "herramienta.navaja": "C",
+    "herramienta.slip": "Y",
+    "clip.fundir": "Ctrl+Shift+D",
+    "clip.transicion": "Ctrl+Shift+A",
+    "clip.keyframe": "Ctrl+Shift+K",
+    "insertar.imagen": "Ctrl+Shift+I",
+    "reproducir.lento": "J",
+    "reproducir.normal": "K",
+    "reproducir.rapido": "Shift+L",
+    "reproducir.repetir": "L",
+    "navegar.segundo_atras": "Shift+Left",
+    "navegar.segundo_adelante": "Shift+Right",
+    "marcar.marcador": "M",
+    "marcar.marcador_nombre": "Shift+M",
+    "marcar.siguiente": "Shift+Down",
+    "marcar.anterior": "Shift+Up",
+    "marcar.borrar": "Ctrl+Shift+M",
+    "ver.pantalla_completa": "F",
+}
+
+LAYOUTS = {"premiere": "Premiere Pro (de fábrica)", "clasico": "Vortex clásico"}
+
+
+def classic() -> dict[str, str]:
+    """El mapa completo de «Vortex clásico»: lo de fábrica con lo de antes encima.
+
+    Lo que en Premiere usa una tecla que en el clásico es de otra acción se
+    queda sin atajo, para que el mapa nunca tenga dos acciones en una tecla.
+    """
+    mapa = defaults()
+    usadas = {normalize(t) for t in CLASSIC.values()}
+    for clave, tecla in mapa.items():
+        if clave not in CLASSIC and tecla in usadas:
+            mapa[clave] = ""
+    for clave, tecla in CLASSIC.items():
+        mapa[clave] = normalize(tecla) or ""
+    return mapa
+
+
+def layout(nombre: str) -> dict[str, str]:
+    return classic() if nombre == "clasico" else defaults()
 
 
 # --- dónde se guarda ------------------------------------------------------
@@ -360,11 +486,21 @@ class ShortcutsDialog(QDialog):
         restablecer = QPushButton("Restablecer todo")
         restablecer.clicked.connect(self.reset_defaults)
 
+        # Distribución de teclas: Premiere Pro de fábrica, o la de antes.
+        self.layouts = QComboBox()
+        for clave, nombre in LAYOUTS.items():
+            self.layouts.addItem(nombre, clave)
+        self.layouts.setToolTip("Cambia todos los atajos de una vez. Se guarda al darle Guardar.")
+        self.layouts.activated.connect(
+            lambda i: self.apply_layout(self.layouts.itemData(i)))
+
         botones = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         botones.accepted.connect(self._aceptar)
         botones.rejected.connect(self.reject)
 
         abajo = QHBoxLayout()
+        abajo.addWidget(QLabel("Distribución:"))
+        abajo.addWidget(self.layouts)
         abajo.addWidget(restablecer)
         abajo.addStretch(1)
         abajo.addWidget(botones)
@@ -382,6 +518,12 @@ class ShortcutsDialog(QDialog):
 
     def set_value(self, clave: str, tecla: str) -> None:
         self._edits[clave].setKeySequence(QKeySequence(tecla, PORTABLE))
+
+    def apply_layout(self, nombre: str) -> None:
+        """Pone en la tabla todos los atajos de una distribución."""
+        for clave, tecla in layout(nombre).items():
+            self.set_value(clave, tecla)
+        self._problemas.clear()
 
     def reset_defaults(self) -> None:
         for clave, tecla in defaults().items():

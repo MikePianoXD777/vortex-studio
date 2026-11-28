@@ -82,7 +82,8 @@ def level_of(sequence, start: float, end: float) -> int:
     if len(videos) > 1:
         return HEAVY
     for _, item in elementos:
-        if isinstance(item, AdjustmentLayer) or getattr(item, "sequence_id", ""):
+        if isinstance(item, AdjustmentLayer) or getattr(item, "sequence_id", "") \
+                or getattr(item, "comp_id", ""):
             return HEAVY
         if isinstance(item, (Title, ImageOverlay)):
             nivel = max(nivel, LIGHT)
@@ -127,6 +128,10 @@ def signature_of(sequence, start: float, end: float, extra=None) -> str:
         datos = item_to_dict(item)
         archivos = [_file_stamp(item.source)] if getattr(item, "source", None) and \
             str(item.source) not in ("", ".") else []
+        if getattr(item, "comp_id", ""):
+            # Un clip de composición cambia cuando cambia su composición.
+            from vortex_studio.design import link
+            archivos = [link.revision(item.comp_id)]
         cuerpo["elementos"].append([sequence.tracks.index(track), datos, archivos])
     texto = json.dumps(cuerpo, sort_keys=True, default=str)
     return hashlib.sha1(texto.encode("utf-8")).hexdigest()

@@ -398,6 +398,74 @@ def draw_icon(painter, nombre: str, rect, color) -> None:
         painter.drawLine(P(-4.5, 0), P(-2, 2.5))
         painter.drawLine(P(4.5, 0), P(2, -2.5))
         painter.drawLine(P(4.5, 0), P(2, 2.5))
+    # --- las herramientas de Premiere -------------------------------------
+    elif nombre == "adelante":
+        # Selección de pista hacia adelante: dos flechas y una raya de inicio.
+        painter.drawLine(P(-6, -5), P(-6, 5))
+        triangulo([(-3, -4), (2, 0), (-3, 4)])
+        triangulo([(2, -4), (7, 0), (2, 4)])
+    elif nombre == "ripple":
+        # Un corte con su corchete y la flecha que empuja lo de después.
+        painter.drawPolyline([P(-2, -6), P(-5, -6), P(-5, 6), P(-2, 6)])
+        painter.drawLine(P(-1, 0), P(6, 0))
+        painter.drawPolyline([P(3.5, -2.5), P(6, 0), P(3.5, 2.5)])
+    elif nombre == "rolling":
+        painter.drawLine(P(0, -6), P(0, 6))
+        painter.drawLine(P(-2, -6), P(2, -6))
+        painter.drawLine(P(-2, 6), P(2, 6))
+        painter.drawPolyline([P(-4, -2.5), P(-6.5, 0), P(-4, 2.5)])
+        painter.drawPolyline([P(4, -2.5), P(6.5, 0), P(4, 2.5)])
+    elif nombre == "velocidad":
+        # Ajuste de velocidad: el clip entre dos topes, con flechas que lo apuran.
+        painter.drawLine(P(-7, -5), P(-7, 5))
+        painter.drawLine(P(7, -5), P(7, 5))
+        painter.drawRoundedRect(QRectF(P(-4, -3), P(4, 3)), 1, 1)
+        painter.drawPolyline([P(-1.5, -1.5), P(0, 0), P(-1.5, 1.5)])
+        painter.drawPolyline([P(1, -1.5), P(2.5, 0), P(1, 1.5)])
+    elif nombre == "slide":
+        painter.drawRoundedRect(QRectF(P(-2.5, -4), P(2.5, 4)), 1, 1)
+        painter.drawLine(P(-7, -3), P(-7, 3))
+        painter.drawLine(P(7, -3), P(7, 3))
+        painter.drawPolyline([P(-4, -1.8), P(-5.8, 0), P(-4, 1.8)])
+        painter.drawPolyline([P(4, -1.8), P(5.8, 0), P(4, 1.8)])
+    elif nombre == "mano":
+        dedos = QPainterPath()
+        for x, arriba in ((-4, -3), (-1.5, -5.5), (1, -5), (3.5, -3.5)):
+            dedos.moveTo(P(x, 0.5))
+            dedos.lineTo(P(x, arriba))
+        painter.drawPath(dedos)
+        palma = QPainterPath()
+        palma.moveTo(P(-4, 0))
+        palma.cubicTo(P(-5.5, 2), P(-3, 6.5), P(0, 6.5))
+        palma.cubicTo(P(3, 6.5), P(4.5, 4), P(4.5, 1))
+        palma.lineTo(P(4.5, -2))
+        painter.drawPath(palma)
+    elif nombre == "zoom":
+        painter.drawEllipse(P(-1, -1), 4.5 * s, 4.5 * s)
+        painter.drawLine(P(2.5, 2.5), P(6, 6))
+        painter.drawLine(P(-1, -3), P(-1, 1))
+        painter.drawLine(P(-3, -1), P(1, -1))
+    elif nombre == "pluma":
+        punta = QPainterPath()
+        punta.moveTo(P(0, -6.5))
+        punta.lineTo(P(4.5, 1))
+        punta.lineTo(P(0, 6))
+        punta.lineTo(P(-4.5, 1))
+        punta.closeSubpath()
+        painter.drawPath(punta)
+        painter.drawLine(P(0, 0), P(0, 6))
+        painter.drawEllipse(P(0, -1.5), 1.1 * s, 1.1 * s)
+    elif nombre == "texto_t":
+        painter.drawLine(P(-5, -5), P(5, -5))
+        painter.drawLine(P(0, -5), P(0, 6))
+        painter.drawLine(P(-5, -5), P(-5, -3.5))
+        painter.drawLine(P(5, -5), P(5, -3.5))
+        painter.drawLine(P(-2, 6), P(2, 6))
+    elif nombre == "origen":
+        # Monitor de origen: una pantallita con su base.
+        painter.drawRoundedRect(QRectF(P(-6.5, -5), P(6.5, 3.5)), 1.2, 1.2)
+        painter.drawLine(P(-3, 6), P(3, 6))
+        painter.drawLine(P(0, 3.5), P(0, 6))
 
 
 def make_icon(nombre: str, color: str = theme.TENUE, size: int = 16):

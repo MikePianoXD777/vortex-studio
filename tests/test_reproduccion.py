@@ -67,14 +67,17 @@ def test_la_imagen_sigue_al_sonido(ventana, media):
     ventana._pause()
 
 
-def test_a_otra_velocidad_no_suena(ventana, media):
-    """A 2× el tono saldría cambiado: es peor que no oírlo."""
+def test_a_otra_velocidad_tambien_suena(ventana, media):
+    """Como Premiere con L L: a 2× se oye, sin cambiar el tono (atempo)."""
     ventana._place_video(media["sonoro"])
+    if not ventana.audio.available:
+        pytest.skip("sin salida de audio")
     ventana.set_speed(2.0)
     ventana._seek(0.0)
     ventana.toggle_play()
 
-    assert not ventana._audio_on
+    assert ventana._audio_on
+    assert ventana.audio._rate == pytest.approx(2.0)
     ventana._pause()
     ventana.set_speed(1.0)
 

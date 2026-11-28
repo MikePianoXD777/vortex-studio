@@ -70,6 +70,33 @@ PARAMS: dict[str, Param] = {p.path: p for p in (
     _p("color.gain_r", "Gain R", "Color", 0.0, 200.0),
     _p("color.gain_g", "Gain G", "Color", 0.0, 200.0),
     _p("color.gain_b", "Gain B", "Color", 0.0, 200.0),
+    # Lumetri: todo lo que es un número suelto. Las curvas con puntos no se animan.
+    *[_p(f"color.lumetri.{n}", l, "Color", lo, hi) for n, l, lo, hi in (
+        ("highlights", "Altas luces", -100.0, 100.0),
+        ("shadows", "Sombras", -100.0, 100.0),
+        ("whites", "Blancos", -100.0, 100.0),
+        ("blacks", "Negros", -100.0, 100.0),
+        ("vibrance", "Intensidad (vibrance)", -100.0, 100.0),
+        ("c_saturation", "Saturación creativa", 0.0, 200.0),
+        ("tone_sh_sat", "Tono de sombras: cantidad", 0.0, 100.0),
+        ("tone_hi_sat", "Tono de luces: cantidad", 0.0, 100.0),
+        ("tone_balance", "Balance de tono", -100.0, 100.0),
+        ("shadows_x", "Rueda de sombras X", -1.0, 1.0),
+        ("shadows_y", "Rueda de sombras Y", -1.0, 1.0),
+        ("shadows_lum", "Luminancia de sombras", -100.0, 100.0),
+        ("mids_x", "Rueda de medios X", -1.0, 1.0),
+        ("mids_y", "Rueda de medios Y", -1.0, 1.0),
+        ("mids_lum", "Luminancia de medios", -100.0, 100.0),
+        ("highs_x", "Rueda de luces X", -1.0, 1.0),
+        ("highs_y", "Rueda de luces Y", -1.0, 1.0),
+        ("highs_lum", "Luminancia de luces", -100.0, 100.0),
+        ("hsl_h", "HSL: tono", 0.0, 360.0),
+        ("hsl_h_width", "HSL: ancho del tono", 0.0, 360.0),
+        ("hsl_temp", "HSL: temperatura", -100.0, 100.0),
+        ("hsl_tint", "HSL: tinte", -100.0, 100.0),
+        ("hsl_sat", "HSL: saturación", 0.0, 200.0),
+        ("hsl_contrast", "HSL: contraste", 0.0, 200.0),
+    )],
     _p("mask.x", "Máscara X", "Máscara", 0.0, 1.0, ("clip", "imagen")),
     _p("mask.y", "Máscara Y", "Máscara", 0.0, 1.0, ("clip", "imagen")),
     _p("mask.width", "Máscara ancho", "Máscara", 0.01, 2.0, ("clip", "imagen")),
@@ -251,13 +278,22 @@ def view(item, local: float):
     """
     # El tiempo no se pinta: lo usa `Clip.source_time` directo.
     rutas = [r for r in (getattr(item, "anim", None) or {}) if item.anim[r] and r != TIME]
-    if not rutas:
+    trazados = [p for p in getattr(getattr(item, "mask", None), "paths", ()) if p.keys]
+    if not rutas and not trazados:
         return item
     copia = copy.copy(item)
-    for cabeza in {r.split(".")[0] for r in rutas if "." in r}:
+    cabezas = {r.split(".")[0] for r in rutas if "." in r}
+    if trazados:
+        cabezas.add("mask")
+    for cabeza in cabezas:
         original = getattr(item, cabeza)
         setattr(copia, cabeza, original.copy() if hasattr(original, "copy")
                 else copy.deepcopy(original))
+    # El trazado animado de las máscaras de pluma: cada una con sus vértices de ahora.
+    for trazo in copia.mask.paths if trazados else ():
+        if trazo.keys:
+            trazo.points = [list(v) for v in trazo.points_at(local)]
+            trazo.keys = []
     for ruta in rutas:
         valor = kf.evaluate(item.anim[ruta], local, kf.EASE)
         dueno, campo = _owner(copia, ruta)
@@ -292,3 +328,5 @@ def shift_all(item, delta: float) -> None:
             item.transform.keys[prop] = kf.shift(puntos, delta)
     for ruta, puntos in list((getattr(item, "anim", None) or {}).items()):
         item.anim[ruta] = kf.shift(puntos, delta)
+    for trazo in getattr(getattr(item, "mask", None), "paths", ()):
+        trazo.shift_keys(delta)

@@ -20,10 +20,13 @@ HINT = QColor(theme.MUY_TENUE)
 RADIO = 10
 
 
+MENSAJE_VACIO = "Importa un video para empezar  ·  Ctrl+I"
+
 class PreviewWidget(QWidget):
     """Dibuja el cuadro respetando su relación de aspecto."""
 
     fullscreen_toggled = Signal()
+    picked = Signal(float, float)       # cuentagotas: dónde se hizo clic, de 0 a 1 sobre el cuadro
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -40,7 +43,12 @@ class PreviewWidget(QWidget):
         # lo usa para esperar al cuadro exacto: pintar la pantalla nunca
         # espera, pero exportar un cuadro no puede salir con el anterior.
         self._before_grab = None
-        self._message = "Importa un video para empezar  ·  Ctrl+I"
+        self._message = MENSAJE_VACIO
+        # Dice si el proyecto está vacío: solo entonces sale el «Importa un
+        # video»; en un hueco, con medios ya cargados, el cuadro va negro.
+        self._vacio = None
+        self._pick_mode = False
+        self._pen = None        # la herramienta Pluma de las máscaras (ver `mask_pen`)
 
         self.setMinimumSize(320, 180)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
@@ -54,8 +62,12 @@ class PreviewWidget(QWidget):
         Cada capa es (cuadro, opacidad) y opcionalmente su transformación.
         """
         # Una capa de color liso (fundido a negro) no trae cuadro y sí cuenta.
+        # Con una transición de mezcla no se filtra nada: sus dos capas
+        # anteriores tienen que seguir ahí aunque a una le falte el cuadro.
+        hay_transicion = any(len(capa) > 8 and capa[8] is not None for capa in layers)
         self._layers = [capa for capa in layers
-                        if capa[0] is not None or (len(capa) > 5 and capa[5] is not None)
+                        if hay_transicion or capa[0] is not None
+                        or (len(capa) > 5 and capa[5] is not None)
                         or (len(capa) > 7 and capa[7] is not None)]
         self.update()
 
@@ -87,6 +99,9 @@ class PreviewWidget(QWidget):
     def _aspect(self) -> float:
         return self._canvas[0] / self._canvas[1]
 
+    def set_empty_check(self, fn) -> None:
+        self._vacio = fn
+
     def set_message(self, text: str) -> None:
         self._message = text
         self.update()
@@ -106,15 +121,18 @@ class PreviewWidget(QWidget):
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
 
         if self.is_empty:
-            painter.setPen(HINT)
-            painter.drawText(self.rect(), Qt.AlignCenter, self._message)
+            if not (self._message == MENSAJE_VACIO and self._vacio is not None
+                    and not self._vacio()):
+                painter.setPen(HINT)
+                painter.drawText(self.rect(), Qt.AlignCenter, self._message)
             painter.end()
             return
 
         if self._layers:
             target = self._fit(self._aspect)
             painter.fillRect(target, LETTERBOX)
-            if any(len(c) > 7 and c[7] is not None for c in self._layers):
+            if any((len(c) > 7 and c[7] is not None) or (len(c) > 8 and c[8] is not None)
+                   for c in self._layers):
                 # Una capa de ajuste corrige lo ya pintado, y eso solo se puede
                 # sobre una imagen: se compone al tamaño en pantalla y se pinta.
                 imagen = compose(max(1, int(target.width())), max(1, int(target.height())),
@@ -135,6 +153,9 @@ class PreviewWidget(QWidget):
         for title in self._titles:
             draw_title(painter, target, title,
                        title.fade_at(t) if t is not None else 1.0, t)
+
+        if self._pen is not None and not self.isWindow():
+            self._pen.paint(painter, target)
 
         if not self.isWindow():
             # Las esquinas se tapan después de pintar todo: recortar antes
@@ -169,6 +190,78 @@ class PreviewWidget(QWidget):
         width, height = self._canvas
         return compose(width, height, self._layers, self._overlays,
                        self._titles, self._time)
+
+    # --- cuentagotas ------------------------------------------------------
+
+    def set_pick_mode(self, on: bool) -> None:
+        """Con el modo prendido, el próximo clic sobre el cuadro no hace lo de siempre:
+        emite `picked` con su posición y el modo se apaga solo."""
+        self._pick_mode = on
+        self.setCursor(Qt.CrossCursor if on else Qt.ArrowCursor)
+
+    @property
+    def pick_mode(self) -> bool:
+        return self._pick_mode
+
+    def sample_at(self, nx: float, ny: float, radio: int = 2) -> tuple[int, int, int] | None:
+        """El color promedio del cuadro compuesto alrededor de (nx, ny), de 0 a 1."""
+        imagen = self.current_image()
+        if imagen is None or imagen.isNull():
+            return None
+        x = min(imagen.width() - 1, max(0, int(nx * imagen.width())))
+        y = min(imagen.height() - 1, max(0, int(ny * imagen.height())))
+        r = g = b = n = 0
+        for yy in range(max(0, y - radio), min(imagen.height(), y + radio + 1)):
+            for xx in range(max(0, x - radio), min(imagen.width(), x + radio + 1)):
+                c = imagen.pixelColor(xx, yy)
+                r, g, b, n = r + c.red(), g + c.green(), b + c.blue(), n + 1
+        return (r // n, g // n, b // n) if n else None
+
+    # --- herramienta Pluma (máscaras) ---------------------------------------
+
+    def set_pen(self, pen) -> None:
+        """Conecta el controlador de la pluma: pinta su trazado y le pasa el ratón."""
+        self._pen = pen
+        if pen is not None:
+            pen.changed.connect(self.update)
+            pen.selection_changed.connect(self.update)
+
+    def _pen_point(self, event):
+        marco = self._fit(self._aspect)
+        if marco.width() <= 0 or marco.height() <= 0:
+            return None
+        pos = event.position()
+        return ((pos.x() - marco.left()) / marco.width(),
+                (pos.y() - marco.top()) / marco.height(),
+                (marco.width(), marco.height()))
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._pen is not None and event.buttons() & Qt.LeftButton:
+            punto = self._pen_point(event)
+            if punto is not None and self._pen.move(punto[0], punto[1], event.modifiers()):
+                return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._pen is not None and event.button() == Qt.LeftButton and self._pen.release():
+            return
+        super().mouseReleaseEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if (self._pen is not None and event.button() == Qt.LeftButton
+                and not self._pick_mode and self._pen.editing):
+            punto = self._pen_point(event)
+            if punto is not None and self._pen.press(
+                    punto[0], punto[1], event.modifiers(), punto[2]):
+                return
+        if self._pick_mode and event.button() == Qt.LeftButton and self._layers:
+            marco = self._fit(self._aspect)
+            if marco.contains(event.position()):
+                self.set_pick_mode(False)
+                self.picked.emit((event.position().x() - marco.left()) / marco.width(),
+                                 (event.position().y() - marco.top()) / marco.height())
+                return
+        super().mousePressEvent(event)
 
     # --- pantalla completa ------------------------------------------------
 

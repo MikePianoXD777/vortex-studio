@@ -6,7 +6,7 @@ from vortex_studio.ui.timeline import TOOL_RAZOR
 def test_los_atajos_de_una_tecla_estan_marcados(ventana):
     nombres = {a.text().replace("&", "") for a in ventana._plain_actions}
     assert any("Reproducir" in n for n in nombres)
-    assert any("Navaja" in n for n in nombres)
+    assert any("Cuchilla" in n or "Navaja" in n for n in nombres)
     assert "Eliminar" in nombres
     # Los que llevan Ctrl no deben estar: no estorban al escribir.
     assert not any("Deshacer" in n for n in nombres)
@@ -94,7 +94,7 @@ def test_la_barra_de_estado_dice_lo_importante(ventana, media):
     assert "elemento" in mensaje
 
     ventana.set_tool(TOOL_RAZOR)
-    assert "Navaja" in ventana.statusBar().currentMessage()
+    assert "Cuchilla" in ventana.statusBar().currentMessage()
 
 
 def test_las_marcas_salen_en_la_barra(ventana, media):

@@ -57,6 +57,7 @@ from vortex_studio.model import (
     Title,
 )
 from vortex_studio.model.animation import DEFAULT_TIME
+from vortex_studio.model.transitions import AUDIO_KINDS, directions_of, valid_direction
 from vortex_studio.model.color import (
     BRIGHTNESS,
     CHANNELS,
@@ -87,6 +88,8 @@ from vortex_studio.model.project import (
 )
 from vortex_studio.model.transform import CORNERS, TILT
 from vortex_studio.ui import theme
+from vortex_studio.ui.lumetri_panel import LumetriControls
+from vortex_studio.ui.mask_controls import MaskPathControls
 from vortex_studio.ui.widgets import (
     Collapsible,
     CurveView,
@@ -173,6 +176,8 @@ class ColorPanel(Page):
     """Corrección de color del clip que está bajo el playhead."""
 
     changed = Signal()
+    pick_requested = Signal(str)        # «wb» o «hsl»: el próximo clic en el monitor elige
+    auto_requested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -253,8 +258,22 @@ class ColorPanel(Page):
         reset = QPushButton("Restablecer todo")
         reset.clicked.connect(self._reset)
 
+        # Lumetri: los controles nuevos viven en `lumetri_panel.py`; aquí solo
+        # se acomodan en las secciones plegables, junto a lo que ya había.
+        self._lum = LumetriControls()
+        self._lum.changed.connect(self.changed.emit)
+        self._lum.pick_requested.connect(self.pick_requested.emit)
+        self._wb_pick = QPushButton("Cuentagotas de balance de blancos")
+        self._wb_pick.setToolTip("Clic aquí y luego clic en el monitor sobre algo que "
+                                 "debería ser blanco o gris")
+        self._wb_pick.clicked.connect(lambda: self.pick_requested.emit("wb"))
+        self._auto = QPushButton("Auto")
+        self._auto.setToolTip("Ajusta exposición, contraste, blancos, negros, sombras y "
+                              "luces mirando la imagen")
+        self._auto.clicked.connect(self.auto_requested.emit)
+
         self._curve_group = Collapsible(
-            "Curva", self._graph, self._curve_look,
+            "Curva rápida (5 puntos)", self._graph, self._curve_look,
             *self._curve_rows.values())
         self._lgg_group = Collapsible("Lift · Gamma · Gain", *self._lgg.values())
         botones_lut = QHBoxLayout()
@@ -262,17 +281,24 @@ class ColorPanel(Page):
         botones_lut.addWidget(self._lut_clear)
         self._lut_group = Collapsible("LUT", self._lut_name, botones_lut, self._lut_intensity)
 
+        self._sec_basic = Collapsible(
+            "Básica", self._wb_pick, self._temperature, self._tint,
+            self._exposure, self._contrast, *self._lum.basic_rows,
+            self._saturation, self._brightness, self._gamma,
+            self._auto, abierto=True)
+        self._sec_creative = Collapsible("Creativa", *self._lum.creative_rows, self._lut_group)
+        self._sec_curves = Collapsible("Curvas", self._lum.curves_widget, self._curve_group)
+        self._sec_wheels = Collapsible("Ruedas de color", self._lum.wheels_widget,
+                                       self._lgg_group)
+        self._sec_hsl = Collapsible("HSL secundario", self._lum.hsl_widget)
+        self._sec_vignette = Collapsible("Viñeta", self._vignette)
+
         self._set_content(column(
             self._target,
             section("Look"), self._look,
             self._space_group,
-            section("Ajustes"),
-            self._exposure, self._brightness, self._contrast, self._saturation,
-            self._gamma, self._temperature, self._tint,
-            self._curve_group,
-            self._lgg_group,
-            self._lut_group,
-            section("Viñeta"), self._vignette,
+            self._sec_basic, self._sec_creative, self._sec_curves, self._sec_wheels,
+            self._sec_hsl, self._sec_vignette,
             reset,
             None,
         ))
@@ -300,6 +326,14 @@ class ColorPanel(Page):
         for row in self._rows():
             row.setEnabled(adjust is not None)
         self._look.setEnabled(adjust is not None)
+        self._wb_pick.setEnabled(adjust is not None)
+        self._auto.setEnabled(adjust is not None)
+        self._lum.set_target(adjust.lumetri if adjust is not None else None)
+        for clave, seccion in (("basic", self._sec_basic), ("creative", self._sec_creative),
+                               ("curves", self._sec_curves), ("wheels", self._sec_wheels),
+                               ("hsl", self._sec_hsl)):
+            if self._lum.open_sections().get(clave):
+                seccion.abrir()
 
         self._curve_look.setEnabled(adjust is not None)
         self.space.setEnabled(adjust is not None)
@@ -350,6 +384,45 @@ class ColorPanel(Page):
             setattr(self._adjust, campo, row.value())
         self._adjust.lut_intensity = self._lut_intensity.value()
         self._graph.set_curves(self._adjust.curves)
+        self.changed.emit()
+
+    def apply_pick(self, kind: str, rgb: tuple) -> None:
+        """El resultado de un clic del cuentagotas en el monitor: `rgb` es el color elegido.
+
+        «wb»: temperatura y tinte que dejan neutro ese color; se SUMAN a los que
+        ya hay, porque el color se leyó en la imagen ya corregida (un segundo
+        clic afina lo que falte). «hsl»: pone el calificador alrededor del color.
+        """
+        if self._adjust is None:
+            return
+        if kind == "wb":
+            from vortex_studio.model.lumetri import white_balance_from_rgb
+
+            dt, dn = white_balance_from_rgb(*rgb)
+            self._adjust.temperature = max(-100, min(100, self._adjust.temperature + dt))
+            self._adjust.tint = max(-100, min(100, self._adjust.tint + dn))
+            self._temperature.set_value(self._adjust.temperature)
+            self._tint.set_value(self._adjust.tint)
+            self.changed.emit()
+        elif kind == "hsl":
+            from vortex_studio.model.lumetri import hsl_pick
+
+            self._lum.apply_hsl_pick(hsl_pick(*rgb))
+            self._sec_hsl.abrir()
+
+    def apply_auto(self, imagen) -> None:
+        """El botón Auto: `imagen` es el cuadro actual (arreglo RGB uint8)."""
+        if self._adjust is None:
+            return
+        from vortex_studio.model.lumetri import auto_adjust
+
+        a = auto_adjust(imagen)
+        ajuste, lum = self._adjust, self._adjust.lumetri
+        ajuste.exposure = max(-300, min(300, ajuste.exposure + a["exposure"]))
+        ajuste.contrast = max(0, min(200, ajuste.contrast + a["contrast"]))
+        for campo in ("whites", "blacks", "shadows", "highlights"):
+            setattr(lum, campo, max(-100.0, min(100.0, getattr(lum, campo) + a[campo])))
+        self.set_target(ajuste, self._target.text().removeprefix("Clip: "))
         self.changed.emit()
 
     def _show_space(self) -> None:
@@ -940,6 +1013,10 @@ class ClipPanel(Page):
         self._transition.setToolTip("Cruzada mezcla los dos clips; a negro o a blanco "
                                     "pasan por ese color")
         self._transition.currentTextChanged.connect(self._transition_changed)
+        self._direction = QComboBox()
+        self._direction.setToolTip("Hacia dónde va la transición")
+        self._direction.currentTextChanged.connect(self._direction_changed)
+        self._direction.hide()
 
         # La lista de tres modos sigue siendo la que manda; se ve como dos
         # interruptores, que es como se piensa: ¿mantengo el tono?, ¿lo callo?
@@ -973,7 +1050,7 @@ class ClipPanel(Page):
         self._set_content(column(
             self._name,
             section("Fundidos"), self._fade_in, self._fade_out,
-            section("Transición"), self._transition, self._dissolve,
+            section("Transición"), self._transition, self._direction, self._dissolve,
             section("Tiempo"), self._speed, self._keep_pitch, self._mute_audio,
             self._audio_mode, interp_label, self._interp,
             section("Audio"), self._gain,
@@ -1016,8 +1093,11 @@ class ClipPanel(Page):
         es_clip = tiene and hasattr(item, "speed")
         self._fade_in.setEnabled(tiene)
         self._fade_out.setEnabled(tiene)
-        self._dissolve.setEnabled(es_clip and not es_audio)
-        self._transition.setEnabled(es_clip and not es_audio)
+        self._dissolve.setEnabled(es_clip)
+        self._transition.setEnabled(es_clip)
+        # Un clip de audio solo tiene la curva del fundido cruzado; uno de
+        # video, las transiciones de imagen.
+        self._fill_transition_kinds(es_audio and es_clip)
         self._speed.setEnabled(es_clip)
         self._audio_mode.setEnabled(es_clip)
         self._interp.setEnabled(es_clip and not es_audio)
@@ -1030,8 +1110,11 @@ class ClipPanel(Page):
                 self._dissolve.set_value(int(round(item.dissolve * 10)))
                 self._speed.set_value(int(round(item.speed * 100)))
                 self._gain.set_value(int(round(item.gain * 100)))
+                lista = AUDIO_KINDS if es_audio else TRANSITIONS
                 self._transition.setCurrentText(item.transition if item.transition
-                                                in TRANSITIONS else TRANSITIONS[0])
+                                                in lista else lista[0])
+                self._fill_directions(item.transition, getattr(item, "transition_dir", ""),
+                                      es_audio)
                 self._audio_mode.setCurrentText(item.audio_mode if item.audio_mode
                                                 in AUDIO_MODES else AUDIO_MODES[0])
                 self._interp.setCurrentText(getattr(item, "interpolation", SAMPLE_NEAREST))
@@ -1072,11 +1155,45 @@ class ClipPanel(Page):
         self._describe()
         self.changed.emit()
 
+    def _fill_transition_kinds(self, audio: bool) -> None:
+        """La lista de tipos: de imagen, o las curvas del fundido de audio."""
+        lista = AUDIO_KINDS if audio else TRANSITIONS
+        actuales = [self._transition.itemText(i) for i in range(self._transition.count())]
+        if actuales != list(lista):
+            self._transition.blockSignals(True)
+            self._transition.clear()
+            self._transition.addItems(lista)
+            self._transition.blockSignals(False)
+
+    def _fill_directions(self, kind: str, actual: str, es_audio: bool = False) -> None:
+        """El selector de dirección: solo si ese tipo la tiene."""
+        opciones = () if es_audio else directions_of(kind)
+        self._direction.blockSignals(True)
+        self._direction.clear()
+        self._direction.addItems([d.capitalize() for d in opciones])
+        if opciones:
+            self._direction.setCurrentIndex(opciones.index(valid_direction(kind, actual)))
+        self._direction.blockSignals(False)
+        self._direction.setVisible(bool(opciones))
+        self._direction.setEnabled(bool(opciones) and self._transition.isEnabled())
+
     def _transition_changed(self, nombre: str) -> None:
         if self._loading or self._item is None or not hasattr(self._item, "transition"):
             return
         self._item.transition = nombre
+        es_audio = nombre in AUDIO_KINDS
+        self._item.transition_dir = "" if es_audio else valid_direction(nombre, "")
+        self._fill_directions(nombre, self._item.transition_dir, es_audio)
         self.committed.emit(f"Transición {nombre.lower()}")
+
+    def _direction_changed(self, texto: str) -> None:
+        if self._loading or self._item is None or not hasattr(self._item, "transition_dir"):
+            return
+        nueva = valid_direction(self._item.transition, texto.lower())
+        if nueva == self._item.transition_dir:
+            return
+        self._item.transition_dir = nueva
+        self.committed.emit(f"Transición hacia {nueva}")
 
     def _audio_mode_changed(self, nombre: str) -> None:
         if self._loading or self._item is None or not hasattr(self._item, "audio_mode"):
@@ -1454,6 +1571,11 @@ class MaskPanel(Page):
         self._clear = QPushButton("Quitar máscara")
         self._clear.clicked.connect(self._reset)
 
+        # Máscaras libres con la pluma: su propio módulo, ver `ui/mask_controls.py`.
+        self.pluma = MaskPathControls()
+        self.pluma.changed.connect(self.changed)
+        self.pluma.committed.connect(self.committed)
+
         self._hint = QLabel(
             "Un corte recto: la posición dice por dónde pasa y el giro "
             "hacia dónde apunta.")
@@ -1468,6 +1590,7 @@ class MaskPanel(Page):
             *self._rows.values(),
             self._invert,
             self._clear,
+            section("Máscara libre (Pluma)"), self.pluma,
             None,
         ))
         self.set_target(None)
@@ -1487,6 +1610,7 @@ class MaskPanel(Page):
         activo = item is not None and hasattr(item, "mask")
         self._target.setText(
             f"Capa: {item.name}" if activo else "Nada seleccionado")
+        self.pluma.set_target(item if activo else None, getattr(self, "local", 0.0))
         for widget in (self._blend, self._shape, self._invert, self._clear):
             widget.setEnabled(activo)
 
@@ -1515,7 +1639,7 @@ class MaskPanel(Page):
         el programa está roto.
         """
         mask = getattr(self._item, "mask", None)
-        viva = mask is not None and not mask.is_off
+        viva = mask is not None and mask.has_shape
 
         for nombre, row in self._rows.items():
             aplica = viva
@@ -1524,7 +1648,7 @@ class MaskPanel(Page):
             row.setEnabled(aplica)
 
         self._invert.setEnabled(viva)
-        self._clear.setEnabled(viva)
+        self._clear.setEnabled(mask is not None and not mask.is_off)
         self._hint.setVisible(viva and mask.shape == "Lineal")
 
     # --- edición ----------------------------------------------------------
@@ -2017,6 +2141,10 @@ class PropertiesPanel(QDockWidget):
         self.setObjectName("propiedades")
         self.setAllowedAreas(Qt.RightDockWidgetArea | Qt.LeftDockWidgetArea)
         self.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
+        # Su contenido se deja aplastar hasta ~130 px, y con fuentes un poco más
+        # anchas el centro se llevaba todo: el inspector quedaba con etiquetas
+        # cortadas y deslizadores sin su valor. 280 px es lo mínimo que se lee.
+        self.setMinimumWidth(280)
 
         self.transform = TransformPanel()
         self.color = ColorPanel()

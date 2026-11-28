@@ -41,17 +41,11 @@ from vortex_studio.media.frameserver import READ_AHEAD, FrameJob, FrameServer
 from vortex_studio.media.pool import SourcePool
 
 from vortex_studio.media.mixer import AudioMixer
-from vortex_studio.media.encoder import QUALITY, Cancelled, export_audio, export_video
+from vortex_studio.media.encoder import Cancelled, export_audio, export_video
 from vortex_studio.media.presets import AUDIO as AUDIO_PRESET
 from vortex_studio.media.presets import DEFAULT as DEFAULT_PRESET
-from vortex_studio.media.presets import (
-    PRESETS,
-    all_presets,
-    by_name,
-    delete_user_preset,
-    output_size,
-    save_user_preset,
-)
+from vortex_studio.media.presets import encode_args, output_size, supports_parallel
+from vortex_studio.ui.export_dialog import ExportDialog
 from vortex_studio.model import (
     ANCHORS,
     AUDIO_MODES,
@@ -88,6 +82,10 @@ from vortex_studio.model.autosave import (
 from vortex_studio.model.history import History
 from vortex_studio.model.serialize import EXTENSION, load_project, save_project
 from vortex_studio.ui.audio_player import AudioPlayer
+from vortex_studio.ui.pistas_ui import TracksMixin
+from vortex_studio.ui.premiere_edit import PremiereEditMixin
+from vortex_studio.ui.mask_pen_glue import MaskPenMixin
+from vortex_studio.ui.source_monitor import SourceMonitor
 from vortex_studio.ui.compositor import Layer, clear_mask_cache, compose
 from vortex_studio.ui.dialogs import MarkerDialog, PasteAttributesDialog
 from vortex_studio.ui.imagenes import load_image
@@ -99,6 +97,7 @@ from vortex_studio.ui.topbar import TopBar
 from vortex_studio.ui.widgets import Card, style_dock
 from vortex_studio.model.overlays import AdjustmentLayer, align_for_anchor
 from vortex_studio.model.project import NestedClip
+from vortex_studio.model.transitions import TransitionOp, valid_direction
 from vortex_studio.model.nesting import children_of, would_cycle
 from vortex_studio.model import render_zones
 from vortex_studio.ui import render_cache
@@ -106,14 +105,21 @@ from vortex_studio.ui.renderer import (
     SequenceRenderer,
     adjustment_layer,
     fill_layer,
+    transition_layer,
     inside,
     layer_for,
     local_in,
+    material_time,
     overlays_at,
     titles_at,
 )
 from vortex_studio.ui.keyframe_editor import KeyframeEditor
 from vortex_studio.ui.scopes import ScopesDock
+from vortex_studio.ui.text_panel import TextDock
+from vortex_studio.ui.essential_panel import EssentialSoundDock
+from vortex_studio.ui.effect_controls import EffectControlsDock
+from vortex_studio.ui.mixer_panel import MixerPanel
+from vortex_studio.ui.transitions_ui import TransitionsMixin
 from vortex_studio.model import subtitles
 from vortex_studio.model.project import Track
 from vortex_studio.model import animate
@@ -123,7 +129,9 @@ from vortex_studio.model.commands import RippleDelete, Slip, split_item
 from vortex_studio.model.serialize import item_from_dict, sequence_to_dict
 from vortex_studio.media.proxy import existing_proxy, needs_proxy
 from vortex_studio.model.media import VIDEO
+from vortex_studio.model.bins import Organizer
 from vortex_studio.ui.media_bin import MediaBin
+from vortex_studio.ui.workspaces import Workspaces
 from vortex_studio.ui.proxies import ProxyManager
 from vortex_studio.ui.render_queue import (
     CANCELLED,
@@ -133,12 +141,20 @@ from vortex_studio.ui.render_queue import (
     RenderQueue,
     RenderQueuePanel,
 )
+from vortex_studio.ui.resolucion import ResolutionBar, load_scales, save_scales, valid_scale
 from vortex_studio.ui.settings import load_settings, save_settings
 from vortex_studio.ui.timeline import (
     HEADER_WIDTH,
+    TOOL_HAND,
     TOOL_RAZOR,
+    TOOL_RIPPLE,
+    TOOL_ROLL,
     TOOL_SELECT,
+    TOOL_SLIDE,
     TOOL_SLIP,
+    TOOL_STRETCH,
+    TOOL_TRACK_FWD,
+    TOOL_ZOOM,
     TimelineScrollBar,
     TimelineWidget,
 )
@@ -178,6 +194,7 @@ TRACK_FLAG_LABELS = {
     ("locked", True): "Bloquear {}", ("locked", False): "Desbloquear {}",
     ("muted", True): "Silenciar {}", ("muted", False): "Quitar silencio a {}",
     ("solo", True): "Solo en {}", ("solo", False): "Quitar solo a {}",
+    ("target", True): "{} como pista de destino", ("target", False): "{} deja de ser destino",
 }
 
 
@@ -216,12 +233,27 @@ DEFAULT_TITLE_SECONDS = 3.0
 DEFAULT_IMAGE_SECONDS = 4.0
 
 
-class MainWindow(QMainWindow):
+NOMBRES_HERRAMIENTA = {
+    TOOL_SELECT: "Selección",
+    TOOL_TRACK_FWD: "Selección de pista hacia adelante",
+    TOOL_RIPPLE: "Edición de rizo",
+    TOOL_ROLL: "Edición rodante",
+    TOOL_STRETCH: "Ajuste de velocidad",
+    TOOL_RAZOR: "Cuchilla",
+    TOOL_SLIP: "Desplazar (slip)",
+    TOOL_SLIDE: "Deslizar (slide)",
+    TOOL_HAND: "Mano",
+    TOOL_ZOOM: "Zoom",
+}
+
+
+class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.project = Project()
         self.sequence = self.project.active
-        self.history = History()
+        self._org_last = None          # las carpetas en el último paso; ver `_org_delta`
+        self.history = self._new_history()
         self.history.reset(self.sequence)
         self._histories: dict[str, History] = {}    # uno por secuencia
         # Las secuencias que nacen de una edición —Anidar, Multicámara— y las
@@ -275,6 +307,7 @@ class MainWindow(QMainWindow):
 
         self._playing = False
         self._speed = 1.0
+        self._direction = 1     # J/K/L: 1 hacia adelante, -1 hacia atrás
         self._loop = False
         self._fullscreen = False
 
@@ -289,6 +322,7 @@ class MainWindow(QMainWindow):
         self.preview = PreviewWidget()
         self.preview.set_canvas(self.sequence.width, self.sequence.height)
         self.preview.set_grab_hook(self._settle_preview)
+        self.preview.set_empty_check(self._proyecto_vacio)
         self.timeline = TimelineWidget(self.sequence)
         self.transport = TransportBar()
         # Un solo panel con pestañas. Los nombres de siempre apuntan a cada
@@ -311,6 +345,12 @@ class MainWindow(QMainWindow):
         self.queue_panel = RenderQueuePanel(self.render_queue)
         self.keyframe_editor = KeyframeEditor()
         self.scopes = ScopesDock()
+        self.text_panel_dock = TextDock(self)      # Transcripción y Subtítulos
+        # Audio como en Premiere: mezclador de pistas y Audio esencial.
+        self.mixer_panel = MixerPanel()
+        self.essential_panel = EssentialSoundDock()
+        self.effect_controls = EffectControlsDock()     # Controles de efectos (Premiere)
+        self._init_transitions()
 
         # Proxies: interruptor global, recordado entre sesiones.
         self.proxies = ProxyManager(self)
@@ -320,9 +360,24 @@ class MainWindow(QMainWindow):
         self._proxy_paths: dict[Path, Path] = {}
         self.use_proxies = bool(load_settings().get("proxies", False))
 
+        # Resolución de reproducción y de pausa (divisores; ver `ui/resolucion.py`).
+        self._res_play, self._res_pause = load_scales()
+        self._res_override: int | None = None   # exportar un cuadro fuerza la completa
         self._build_layout()
+        self.media_bin.set_organizer(self.project.organizer)
+        # Espacios de trabajo: la barra va en el centro de la barra de arriba.
+        self.workspaces = Workspaces(self)
+        self.top_bar.add_strip(self.workspaces.bar)     # segunda fila, centrada, como en Premiere
         self._build_menu()
         self._connect()
+        self._init_mask_pen()
+        # El modo Diseño (gráficos animados): su menú, el panel «Gráficos esenciales»
+        # y el enlace con la ventana de Diseño. Todo vive en `ui/design/host.py`.
+        from vortex_studio.ui.design.host import DesignBridge
+
+        self.design = DesignBridge(self)
+        # Los espacios de trabajo encuentran los paneles por su nombre en la ventana.
+        self.graphics_panel = self.design.panel
         self._update_title()
         self._update_status()
         self._announce_shortcut_problems()
@@ -413,16 +468,31 @@ class MainWindow(QMainWindow):
         linea.body.addLayout(barra)
         self._timeline_card = linea
 
+        # El monitor de origen va a la izquierda del de programa, como en
+        # Premiere. Arranca escondido: aparece al abrir algo en él.
+        self.source_monitor = SourceMonitor(self._media_info, AudioPlayer(self))
+        self.source_monitor.insert_requested.connect(self.insert_from_source)
+        self.source_monitor.overwrite_requested.connect(self.overwrite_from_source)
+        self.source_monitor.hide()
+        self._monitors = QSplitter(Qt.Horizontal)
+        self._monitors.setHandleWidth(8)
+        self._monitors.addWidget(self.source_monitor)
+        self._monitors.addWidget(monitor)
+        self._monitors.setStretchFactor(0, 1)
+        self._monitors.setStretchFactor(1, 1)
+        self._monitors.setChildrenCollapsible(False)
+
         splitter = QSplitter(Qt.Vertical)
         splitter.setHandleWidth(8)
-        splitter.addWidget(monitor)
+        splitter.addWidget(self._monitors)
         splitter.addWidget(linea)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
         splitter.setChildrenCollapsible(False)
         self.setCentralWidget(splitter)
 
-        for dock in (self.queue_panel, self.keyframe_editor, self.scopes):
+        for dock in (self.queue_panel, self.keyframe_editor, self.scopes, self.text_panel_dock,
+                     self.effect_controls):
             style_dock(dock, show_title=True)
 
         self.addDockWidget(Qt.RightDockWidgetArea, self.panel)
@@ -432,9 +502,20 @@ class MainWindow(QMainWindow):
         self.keyframe_editor.hide()
         self.addDockWidget(Qt.RightDockWidgetArea, self.scopes)
         self.scopes.hide()
+        self.addDockWidget(Qt.RightDockWidgetArea, self.text_panel_dock)
+        self.text_panel_dock.hide()
+        self.addDockWidget(Qt.BottomDockWidgetArea, self.mixer_panel)
+        self.mixer_panel.hide()
+        self.addDockWidget(Qt.RightDockWidgetArea, self.essential_panel)
+        self.essential_panel.hide()
+        self.addDockWidget(Qt.BottomDockWidgetArea, self.effect_controls)
+        self.effect_controls.hide()
+        self.mixer_panel.visibilityChanged.connect(
+            lambda visible: visible and self.mixer_panel.set_sequence(self.sequence))
         self.scopes.visibilityChanged.connect(
             lambda visible: visible and self.scopes.submit(self.scope_image()))
         self.queue_panel.hide()
+        self._dock_transitions()
         self.resizeDocks([self.panel, self.media_bin], [330, 250], Qt.Horizontal)
 
     def _set_snapping(self, on: bool) -> None:
@@ -460,6 +541,8 @@ class MainWindow(QMainWindow):
         self._action(archivo, "Guardar &como…", "archivo.guardar_como", self.save_as)
         archivo.addSeparator()
         self._action(archivo, "&Importar…", "archivo.importar", self.import_media)
+        self._action(archivo, "Nueva &carpeta en Proyecto", "archivo.nueva_carpeta",
+                     lambda: self._new_bin_folder())
         self._action(archivo, "Importar al &panel de medios…", None,
                      lambda: self.import_to_bin())
         self._action(archivo, "Exportar &video…", "archivo.exportar_video", self.export_video)
@@ -483,8 +566,10 @@ class MainWindow(QMainWindow):
         self._undo_action = self._action(editar, "&Deshacer", "editar.deshacer", self.undo)
         self._redo_action = self._action(editar, "&Rehacer", "editar.rehacer", self.redo)
         editar.addSeparator()
-        self._action(editar, "&Cortar en el playhead", "editar.cortar", self.cut_at_playhead)
-        self._action(editar, "Di&vidir en el playhead", "editar.dividir", self.cut_at_playhead)
+        self._action(editar, "Agregar &edición (cortar en el playhead)", "editar.cortar",
+                     self.cut_at_playhead)
+        self._action(editar, "Agregar edición a &todas las pistas", "editar.dividir",
+                     self.cut_all_tracks)
         self._action(editar, "&Duplicar", "editar.duplicar", self.duplicate_selected)
         self._action(editar, "&Eliminar", "editar.eliminar", self.delete_selected)
         self._action(editar, "Eliminar y &cerrar hueco", "editar.eliminar_hueco",
@@ -498,13 +583,50 @@ class MainWindow(QMainWindow):
                      self.paste_attributes)
         editar.addSeparator()
         self._action(editar, "En&lazar o desenlazar", "editar.enlazar", self.toggle_link)
+        self._action(editar, "Seleccionar t&odo", "editar.seleccionar_todo", self.select_all)
+        self._action(editar, "Anular la selección", "editar.deseleccionar", self.deselect_all)
+        editar.addSeparator()
+        # Las ediciones de Premiere que mueven lo demás. Ver `model/trims.py`.
+        premiere = editar.addMenu("Edición &Premiere")
+        self._action(premiere, "Recortar con rizo el corte anterior hasta el playhead",
+                     "editar.recortar_previo", lambda: self.ripple_to_playhead("previo"))
+        self._action(premiere, "Recortar con rizo el corte siguiente hasta el playhead",
+                     "editar.recortar_siguiente", lambda: self.ripple_to_playhead("siguiente"))
+        self._action(premiere, "Extender la edición hasta el playhead", "editar.extender",
+                     self.extend_edit)
+        premiere.addSeparator()
+        self._action(premiere, "Insertar desde el monitor de origen", "editar.insertar",
+                     self.insert_from_source)
+        self._action(premiere, "Sobrescribir desde el monitor de origen", "editar.sobrescribir",
+                     self.overwrite_from_source)
+        self._action(premiere, "Pegar e insertar", "editar.pegar_insertar", self.paste_insert)
+        premiere.addSeparator()
+        self._action(premiere, "Elevar (deja el hueco)", "editar.elevar", self.lift)
+        self._action(premiere, "Extraer (cierra el hueco)", "editar.extraer", self.extract)
+        premiere.addSeparator()
+        self._action(premiere, "Coincidir fotograma", "editar.coincidir", self.match_frame)
+        self._action(premiere, "Coincidir fotograma inverso", "editar.coincidir_inverso",
+                     self.reverse_match_frame)
+        premiere.addSeparator()
+        self._action(premiere, "Mover el clip un cuadro a la izquierda", "editar.empujar_atras",
+                     lambda: self.nudge(-1))
+        self._action(premiere, "Mover el clip un cuadro a la derecha", "editar.empujar_adelante",
+                     lambda: self.nudge(1))
         editar.addSeparator()
 
         herramientas = QActionGroup(self)
         self._tool_actions = {}
-        for label, clave, tool in (("Selección", "herramienta.seleccion", TOOL_SELECT),
-                                   ("Navaja", "herramienta.navaja", TOOL_RAZOR),
-                                   ("Deslizar (slip)", "herramienta.slip", TOOL_SLIP)):
+        for label, clave, tool in (
+                ("Selección", "herramienta.seleccion", TOOL_SELECT),
+                ("Selección de pista hacia adelante", "herramienta.adelante", TOOL_TRACK_FWD),
+                ("Edición de rizo (ripple)", "herramienta.ripple", TOOL_RIPPLE),
+                ("Edición rodante (rolling)", "herramienta.rolling", TOOL_ROLL),
+                ("Ajuste de velocidad", "herramienta.velocidad", TOOL_STRETCH),
+                ("Cuchilla", "herramienta.navaja", TOOL_RAZOR),
+                ("Desplazar (slip)", "herramienta.slip", TOOL_SLIP),
+                ("Deslizar (slide)", "herramienta.slide", TOOL_SLIDE),
+                ("Mano", "herramienta.mano", TOOL_HAND),
+                ("Zoom", "herramienta.zoom", TOOL_ZOOM)):
             action = self._action(editar, f"Herramienta: {label}", clave,
                                   lambda _=False, t=tool: self.set_tool(t))
             action.setCheckable(True)
@@ -561,13 +683,21 @@ class MainWindow(QMainWindow):
                      lambda: self.track_with_mask("texto"))
         analisis.addSeparator()
         self._action(analisis, "&Quitar silencios del clip", None, lambda: self.remove_silences())
+        self._action(analisis, "&Voz a texto (panel Texto)…", None,
+                     lambda: (self.text_panel_dock.show(), self.text_panel_dock.transcribe()))
         analisis.addSeparator()
         self._action(analisis, "Dividir en cada &escena", None,
                      lambda: self.detect_scenes(split=True))
         self._action(analisis, "Poner un marcador en cada escena", None,
                      lambda: self.detect_scenes(split=False))
         clip_menu.addSeparator()
-        self._action(clip_menu, "&Transición cruzada (1 s)", "clip.transicion",
+        self._action(clip_menu, "&Transición de video por defecto", "clip.transicion",
+                     lambda: self.default_transition("video"))
+        self._action(clip_menu, "Transición de audio por defecto", "clip.transicion_audio",
+                     lambda: self.default_transition("audio"))
+        self._action(clip_menu, "Transiciones por defecto (video y audio)", "clip.transiciones",
+                     lambda: self.default_transition("ambas"))
+        self._action(clip_menu, "Transición cruzada (1 s)", None,
                      lambda: self.set_dissolve(1.0, CROSS))
         self._action(clip_menu, "Fundido a &negro (1 s)", "clip.fundido_negro",
                      lambda: self.set_dissolve(1.0, DIP_BLACK))
@@ -576,6 +706,9 @@ class MainWindow(QMainWindow):
         self._action(clip_menu, "Quitar &transición", None, lambda: self.set_dissolve(0.0))
         clip_menu.addSeparator()
         self._action(clip_menu, "&Congelar cuadro", "clip.congelar", self.freeze_frame)
+        self._action(clip_menu, "&Velocidad/duración…", "clip.velocidad",
+                     self.speed_duration_dialog)
+        self._action(clip_menu, "&Ganancia de audio…", "clip.ganancia", self.audio_gain)
         clip_menu.addSeparator()
         self._action(clip_menu, "Poner &keyframe de todo", "clip.keyframe",
                      self.key_all_transform)
@@ -594,6 +727,9 @@ class MainWindow(QMainWindow):
             self._action(mascara, etiqueta, None,
                          lambda _=False, n=nombre: self.set_mask_shape(n))
         mascara.addSeparator()
+        self._pen_action = self._action(mascara, "&Pluma (máscara libre)", "herramienta.pluma",
+                                        lambda: self.set_pen_tool())
+        self._pen_action.setCheckable(True)
         self._action(mascara, "&Invertir la máscara", None, self.invert_mask)
         encuadre = capa.addMenu("&Encuadre")
         for modo in FIT_MODES:
@@ -610,12 +746,20 @@ class MainWindow(QMainWindow):
         self._action(insertar, "Capa de &ajuste", None, lambda: self.add_adjustment_layer())
 
         reproducir = self.menuBar().addMenu("&Reproducción")
-        self._action(reproducir, "Reproducir / pausar", "reproducir.play", self.toggle_play)
+        self._action(reproducir, "Reproducir / detener", "reproducir.play", self.toggle_play)
         reproducir.addSeparator()
-        self._action(reproducir, "Más lento", "reproducir.lento", lambda: self._shift_speed(-1))
-        self._action(reproducir, "Velocidad normal", "reproducir.normal",
-                     lambda: self.set_speed(1.0))
-        self._action(reproducir, "Más rápido", "reproducir.rapido", lambda: self._shift_speed(1))
+        # J/K/L de Premiere. Ver `PremiereEditMixin.shuttle`.
+        self._action(reproducir, "Hacia atrás (J, otra vez: más rápido)", "reproducir.lento",
+                     lambda: self.shuttle(-1))
+        self._action(reproducir, "Detener (K)", "reproducir.normal", self.shuttle_stop)
+        self._action(reproducir, "Hacia adelante (L, otra vez: más rápido)", "reproducir.rapido",
+                     lambda: self.shuttle(1))
+        self._action(reproducir, "Hacia atrás en cámara lenta", "reproducir.lento_atras",
+                     lambda: self.shuttle_slow(-1))
+        self._action(reproducir, "Hacia adelante en cámara lenta", "reproducir.lento_adelante",
+                     lambda: self.shuttle_slow(1))
+        self._action(reproducir, "De la entrada a la salida", "reproducir.entrada_salida",
+                     self.play_in_to_out)
         reproducir.addSeparator()
         self._loop_action = self._action(reproducir, "Repetir", "reproducir.repetir",
                                          self.toggle_loop)
@@ -627,12 +771,20 @@ class MainWindow(QMainWindow):
         # cambiar, aparecen en el menú, y se apagan solas al escribir.
         navegar = reproducir.addMenu("&Navegar")
         for texto, clave, slot in (
-            ("Cuadro anterior", "navegar.cuadro_atras", lambda: self._step(-1)),
-            ("Cuadro siguiente", "navegar.cuadro_adelante", lambda: self._step(1)),
+            ("Cuadro anterior", "navegar.cuadro_atras", lambda: self.step_frames(-1)),
+            ("Cuadro siguiente", "navegar.cuadro_adelante", lambda: self.step_frames(1)),
+            ("Cinco cuadros atrás", "navegar.cinco_atras", lambda: self.step_frames(-5)),
+            ("Cinco cuadros adelante", "navegar.cinco_adelante", lambda: self.step_frames(5)),
             ("Un segundo atrás", "navegar.segundo_atras", lambda: self._skip(-1.0)),
             ("Un segundo adelante", "navegar.segundo_adelante", lambda: self._skip(1.0)),
             ("Diez segundos atrás", "navegar.diez_atras", lambda: self._skip(-10.0)),
             ("Diez segundos adelante", "navegar.diez_adelante", lambda: self._skip(10.0)),
+            ("Ir al corte anterior", "navegar.corte_anterior", lambda: self.go_to_edit(-1)),
+            ("Ir al corte siguiente", "navegar.corte_siguiente", lambda: self.go_to_edit(1)),
+            ("Ir al corte anterior (todas las pistas)", "navegar.corte_anterior_todas",
+             lambda: self.go_to_edit(-1, all_tracks=True)),
+            ("Ir al corte siguiente (todas las pistas)", "navegar.corte_siguiente_todas",
+             lambda: self.go_to_edit(1, all_tracks=True)),
             ("Ir al inicio", "navegar.inicio", lambda: self._scrubbed(0.0)),
             ("Ir al final", "navegar.final", lambda: self._scrubbed(self.sequence.duration)),
         ):
@@ -641,6 +793,10 @@ class MainWindow(QMainWindow):
         marcar = self.menuBar().addMenu("&Marcar")
         self._action(marcar, "Marcar &entrada", "marcar.entrada", self.mark_in)
         self._action(marcar, "Marcar &salida", "marcar.salida", self.mark_out)
+        self._action(marcar, "Marcar el c&lip", "marcar.clip", self.mark_clip)
+        self._action(marcar, "Marcar la selec&ción", "marcar.seleccion", self.mark_selection)
+        self._action(marcar, "Quitar la entrada", "marcar.quitar_entrada", self.clear_in)
+        self._action(marcar, "Quitar la salida", "marcar.quitar_salida", self.clear_out)
         self._action(marcar, "&Quitar marcas", "marcar.quitar", self.clear_marks)
         marcar.addSeparator()
         self._action(marcar, "Poner &marcador", "marcar.marcador", self.add_marker)
@@ -692,11 +848,16 @@ class MainWindow(QMainWindow):
             self._action(camaras, f"Cámara {indice + 1}", f"multicam.camara_{indice + 1}",
                          lambda _=False, i=indice: self.switch_angle(i))
 
+        ventana = self.menuBar().addMenu("Ven&tana")
+        self.workspaces.build_menu(ventana)
+
         ver = self.menuBar().addMenu("&Ver")
         self._action(ver, "Pantalla &completa", "ver.pantalla_completa", self.toggle_fullscreen)
+        self._snap_action = self._action(ver, "A&justar (imán)", "ver.iman", self.toggle_snapping)
         self._action(ver, "&Ajustar timeline", "ver.ajustar", self._fit_zoom)
         self._action(ver, "A&cercar el timeline", "ver.acercar", self.timeline.zoom_in)
         self._action(ver, "A&lejar el timeline", "ver.alejar", self.timeline.zoom_out)
+        self._build_track_menu_items(ver)
         ver.addSeparator()
         self._proxy_action = self._action(ver, "Usar &proxies (540p)", None,
                                           lambda on: self.set_use_proxies(on))
@@ -704,15 +865,37 @@ class MainWindow(QMainWindow):
         self._proxy_action.setChecked(self.use_proxies)
         self._action(ver, "&Crear proxies de los videos", None, lambda: self.create_proxies())
         ver.addSeparator()
+        self._action(ver, "Monitor de &origen", None, self.toggle_source_monitor)
         ver.addAction(self.panel.toggleViewAction())
         ver.addAction(self.media_bin.toggleViewAction())
+        ver.addAction(self.effects_dock.toggleViewAction())
         ver.addAction(self.queue_panel.toggleViewAction())
         ver.addAction(self.keyframe_editor.toggleViewAction())
         ver.addAction(self.scopes.toggleViewAction())
+        ver.addAction(self.text_panel_dock.toggleViewAction())
+        ver.addAction(self.mixer_panel.toggleViewAction())
+        ver.addAction(self.essential_panel.toggleViewAction())
+        ver.addAction(self.effect_controls.toggleViewAction())
 
         self._classify_actions()
         self._update_history_actions()
         QApplication.instance().focusChanged.connect(self._focus_changed)
+
+    def toggle_source_monitor(self, mostrar=None) -> None:
+        """Ver → Monitor de origen: el panel a la izquierda del programa.
+
+        Desde el menú llega `checked` (False, la acción no es marcable): eso
+        no es «ocultar», es «cambiar». Solo `open_in_source` pide mostrar.
+        """
+        if mostrar is not True:
+            mostrar = not self.source_monitor.isVisible()
+        self.source_monitor.setVisible(mostrar)
+        if not mostrar:
+            self.source_monitor.pause()
+            self.source_monitor.set_active(False)
+        else:
+            ancho = max(self._monitors.width(), 2)
+            self._monitors.setSizes([ancho // 2, ancho - ancho // 2])
 
     def _action(self, menu, text: str, shortcut, slot) -> QAction:
         """Crea una acción del menú. `shortcut` es la clave del mapa de atajos.
@@ -739,6 +922,11 @@ class MainWindow(QMainWindow):
         """Qué atajos se apagan al escribir, y cuáles solo en un deslizador."""
         self._plain_actions = [a for a in self._actions.values() if _is_plain_key(a.shortcut())]
         self._nav_actions = [a for a in self._plain_actions if _is_nav_key(a.shortcut())]
+        exportar = self._actions.get("archivo.exportar_video")
+        if exportar is not None:
+            tecla = exportar.shortcut().toString(QKeySequence.NativeText)
+            self.top_bar.export_button.setToolTip(
+                "Exportar medios" + (f"  ·  {tecla}" if tecla else ""))
 
     def _focus_changed(self, old, new) -> None:
         """Apaga los atajos que le robarían la tecla al widget con el foco.
@@ -747,6 +935,13 @@ class MainWindow(QMainWindow):
         En un deslizador solo los de navegación: las flechas mueven el
         deslizador, pero `Espacio` tiene que seguir reproduciendo.
         """
+        # El panel activo, como en Premiere: el clic en el monitor de origen
+        # lo vuelve dueño de I, O, J, K, L; el clic en otro lado se lo quita.
+        monitor = getattr(self, "source_monitor", None)
+        if monitor is not None and new is not None:
+            dentro = new is monitor or monitor.isAncestorOf(new)
+            if dentro or not isinstance(new, TYPING_WIDGETS):
+                monitor.set_active(dentro)
         typing = isinstance(new, TYPING_WIDGETS)
         slider = isinstance(new, QAbstractSlider)
         for action in self._plain_actions:
@@ -785,10 +980,13 @@ class MainWindow(QMainWindow):
         self.timeline.track_toggled.connect(self._track_toggled)
         self.timeline.marker_activated.connect(self.edit_marker)
         self.timeline.media_dropped.connect(self.place_media)
+        self.timeline.transition_dropped.connect(self.drop_transition)
         self.timeline.clip_activated.connect(
-            lambda item: self.open_nested(item) if isinstance(item, NestedClip) else None)
+            lambda item: self.open_nested(item) if isinstance(item, NestedClip)
+            else self.design.edit_clip(item))       # un gráfico se abre en Diseño
         self.timeline.source_duration = self._source_duration
 
+        self._connect_tracks()
         self.transport.play_pause.connect(self.toggle_play)
         self.transport.step.connect(self._step)
         self.transport.skip.connect(self._skip)
@@ -796,6 +994,9 @@ class MainWindow(QMainWindow):
         self.transport.go_end.connect(lambda: self._scrubbed(self.sequence.duration))
         self.transport.loop_toggled.connect(self.set_loop)
         self.transport.speed_changed.connect(self.set_speed)
+        self.res_bar = ResolutionBar(self._res_play, self._res_pause)
+        self.res_bar.changed.connect(self.set_preview_resolution)
+        self.transport.add_right_widget(self.res_bar)
         self.transport.volume_changed.connect(self.audio.set_volume)
         # El deslizador arranca en 80 antes de que haya a quién avisarle: sin
         # esto sonaba al 100 hasta moverlo.
@@ -805,11 +1006,18 @@ class MainWindow(QMainWindow):
         self.media_bin.import_requested.connect(lambda: self.import_to_bin())
         self.media_bin.insert_requested.connect(
             lambda path: self.place_media(path, at=self.timeline.playhead))
+        self.media_bin.open_requested.connect(self.open_in_source)
+        self.media_bin.organize_changed.connect(lambda etiqueta: self._commit(etiqueta))
         self.media_bin.title_requested.connect(lambda posicion: self.add_title(posicion))
         self.media_bin.subtitles_requested.connect(lambda: self.import_subtitles())
         self.render_queue.finished.connect(self._render_finished)
         self.keyframe_editor.changed.connect(self._keyframes_edited)
         self.keyframe_editor.committed.connect(self._keyframes_committed)
+        self.effect_controls.changed.connect(self._keyframes_edited)
+        self.effect_controls.committed.connect(self._keyframes_committed)
+        self.effect_controls.seek_requested.connect(self._scrubbed)
+        self.timeline.live_edit.connect(self._sync_effect_controls)
+        self.timeline.edit_finished.connect(lambda _etiqueta: self._sync_effect_controls())
         self.proxies.ready.connect(self._proxy_ready)
         self.stabilizer.ready.connect(self._stabilize_ready)
         self.cache_worker.zone_ready.connect(lambda _firma: self._refresh_render_bar())
@@ -827,6 +1035,9 @@ class MainWindow(QMainWindow):
             lambda path, error: self.statusBar().showMessage(
                 f"No se pudo crear el proxy de {Path(path).name}: {error}", 8000))
         self.color_panel.changed.connect(self._color_changed)
+        self.color_panel.pick_requested.connect(self._start_color_pick)
+        self.color_panel.auto_requested.connect(self._auto_color)
+        self.preview.picked.connect(self._color_picked)
         self.image_panel.changed.connect(self._image_changed)
         self.clip_panel.changed.connect(lambda: self._schedule("Ajustar clip"))
         self.clip_panel.committed.connect(self._clip_committed)
@@ -837,6 +1048,11 @@ class MainWindow(QMainWindow):
         self.effects_panel.committed.connect(self._effects_committed)
         self.audio_panel.changed.connect(lambda: self._schedule("Efectos de audio"))
         self.audio_panel.committed.connect(self._effects_committed)
+        self.mixer_panel.live.connect(self._mixer_live)
+        self.mixer_panel.committed.connect(self._commit)
+        self.mixer_panel.flag_toggled.connect(self.set_track_flag)
+        self.essential_panel.changed.connect(lambda: self._schedule("Audio esencial"))
+        self.essential_panel.committed.connect(self._essential_committed)
         self.audio_panel.normalize_requested.connect(lambda meta: self.normalize_loudness(meta))
         self.mask_panel.committed.connect(self._commit)
         self.text_panel.changed.connect(self._text_changed)
@@ -1299,14 +1515,21 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{'*' if self._dirty else ''}{name} — Vortex Studio")
         self._update_top_info()
 
+    def _proyecto_vacio(self) -> bool:
+        """Sin medios importados ni clips: solo entonces el monitor invita a importar."""
+        if self.project.media:
+            return False
+        return not any(t.clips for sq in self.project.sequences for t in sq.tracks)
+
     def _update_status(self) -> None:
         """Lo que hay que saber de un vistazo sin abrir ningún menú."""
         seq = self.sequence
         piezas = sum(len(track.clips) for track in seq.tracks)
         marcadores = (f"   ·   {len(seq.markers)} marcador"
                       f"{'es' if len(seq.markers) != 1 else ''}" if seq.markers else "")
-        herramienta = {TOOL_RAZOR: "Navaja", TOOL_SLIP: "Deslizar"}.get(
-            self.timeline.tool, "Selección")
+        herramienta = NOMBRES_HERRAMIENTA.get(self.timeline.tool, "Selección")
+        if getattr(getattr(self, "mask_pen", None), "active", False):
+            herramienta = "Pluma"
         marcas = ""
         if self.timeline.mark_in is not None or self.timeline.mark_out is not None:
             inicio, fin = self._range()
@@ -1363,6 +1586,9 @@ class MainWindow(QMainWindow):
         self._commit_timer.stop()
         self._pending = None
         self.history.push(self.sequence, label, creates)
+        # Las marcas I/O que guardó un paso de más adelante ya no existen.
+        for k in [k for k in self.history.marcas_paso if k >= self.history._index]:
+            del self.history.marcas_paso[k]
         self._reclaim_set_aside()
         self._dirty = True
         self._update_title()
@@ -1371,15 +1597,25 @@ class MainWindow(QMainWindow):
         self._update_status()
         self._refresh_render_bar()
 
+    def _poner_marcas(self, par, lado: int) -> None:
+        """Devuelve las marcas I/O que tenía un paso (Extraer, Elevar) al deshacerlo o rehacerlo."""
+        if par is not None:
+            self.timeline.mark_in, self.timeline.mark_out = par[lado]
+            self.timeline.update()
+            self._update_status()
+
     def undo(self) -> None:
         self._flush()
         creadas = self.history.undo_creates
+        paso = self.history._index
         self._restore(self.history.undo(), set_aside=creadas)
+        self._poner_marcas(self.history.marcas_paso.get(paso), 0)
 
     def redo(self) -> None:
         self._flush()
         creadas = self.history.redo_creates
         self._restore(self.history.redo(), bring_back=creadas)
+        self._poner_marcas(self.history.marcas_paso.get(self.history._index), 1)
 
     def _restore(self, sequence: Sequence | None, set_aside=(), bring_back=()) -> None:
         """Pone el estado que dio el historial.
@@ -1472,11 +1708,14 @@ class MainWindow(QMainWindow):
 
         if reset_history:
             self.history.reset(sequence)
+            self.history.marcas_paso.clear()
         self._update_history_actions()
 
         self._fit_zoom()
         self._seek(min(self.timeline.playhead, sequence.duration))
         self._update_status()
+        if getattr(self, "design", None) is not None:
+            self.design.project_changed()       # otro proyecto, otras composiciones
 
     def _update_history_actions(self) -> None:
         self._undo_action.setEnabled(self.history.can_undo)
@@ -1490,22 +1729,21 @@ class MainWindow(QMainWindow):
 
     # --- importar ---------------------------------------------------------
 
-    def import_media(self) -> None:
-        """Un solo diálogo: decide por la extensión a qué pista va."""
-        path, _ = QFileDialog.getOpenFileName(self, "Importar", "", MEDIA_FILTER)
-        if not path:
-            return
-
-        suffix = Path(path).suffix.lower()
-        if suffix in IMAGE_EXT:
-            self._place_image(Path(path))
-        elif suffix in VIDEO_EXT:
-            self._place_video(Path(path))
-        elif suffix in AUDIO_EXT:
-            self._place_audio(Path(path))
-        else:
-            QMessageBox.warning(self, "Formato no reconocido",
-                                f"No sé qué hacer con «{suffix}».")
+    def import_media(self, paths=None) -> None:
+        """Un solo diálogo, con varios archivos: decide por la extensión a qué pista va."""
+        if paths is None:
+            paths, _ = QFileDialog.getOpenFileNames(self, "Importar", "", MEDIA_FILTER)
+        for path in paths or []:
+            suffix = Path(path).suffix.lower()
+            if suffix in IMAGE_EXT:
+                self._place_image(Path(path))
+            elif suffix in VIDEO_EXT:
+                self._place_video(Path(path))
+            elif suffix in AUDIO_EXT:
+                self._place_audio(Path(path))
+            else:
+                QMessageBox.warning(self, "Formato no reconocido",
+                                    f"No sé qué hacer con «{suffix}».")
 
     def import_video(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Importar video", "", MEDIA_FILTER)
@@ -1665,7 +1903,34 @@ class MainWindow(QMainWindow):
 
     def _refresh_bin(self) -> None:
         self.media_bin.set_proxies(self._proxy_paths)
+        self.media_bin.set_organizer(self.project.organizer)
         self.media_bin.set_library(self.project.media)
+
+    def _new_bin_folder(self) -> None:
+        """Ctrl+B: carpeta nueva en el panel Proyecto, lista para ponerle nombre."""
+        self.media_bin.show()
+        self.media_bin.raise_()
+        self.media_bin.new_folder_interactive()
+
+    def _new_history(self) -> History:
+        """Un historial que también recuerda los cambios de carpetas de cada paso."""
+        historial = History()
+        historial.extra = self._org_delta
+        historial.extra_apply = self._apply_organizer
+        historial.marcas_paso = {}      # paso -> (marcas antes, marcas después), de Extraer/Elevar
+        return historial
+
+    def _org_delta(self):
+        """Lo que cambió en las carpetas desde el último paso (de cualquier secuencia)."""
+        delta = self.project.organizer.delta_since(self._org_last)
+        self._org_last = self.project.organizer.to_dict()
+        return delta
+
+    def _apply_organizer(self, lado: dict) -> None:
+        """Deshacer o rehacer un paso: solo se tocan las carpetas de ese paso."""
+        self.project.organizer.patch(lado)
+        self._org_last = self.project.organizer.to_dict()
+        self.media_bin.set_organizer(self.project.organizer)
 
     def import_to_bin(self, paths=None) -> int:
         """Trae archivos al panel de medios sin ponerlos en el timeline."""
@@ -1876,7 +2141,9 @@ class MainWindow(QMainWindow):
             return
 
         start, end = self._range()
-        options = ExportDialog(self, start, end, self.sequence)
+        options = ExportDialog(self, start, end, self.sequence,
+                               default_path=self._default_export_path(),
+                               base_dir=self._export_base_dir())
         if options.exec() != QDialog.Accepted:
             return
 
@@ -1886,13 +2153,18 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("No hay audio que exportar.", 5000)
             return
 
-        nombre = self._path.stem if self._path else ("audio" if solo_audio else "video")
-        path, _ = QFileDialog.getSaveFileName(
-            self, "Exportar audio" if solo_audio else "Exportar video",
-            f"{nombre}{preset.extension}",
-            AUDIO_OUT_FILTER if solo_audio else VIDEO_OUT_FILTER)
-        if not path:
-            return
+        # «Nombre de salida» del diálogo, como en Premiere; si se dejó vacío se pregunta aquí.
+        path = options.output_path()
+        if path is None:
+            nombre = self._path.stem if self._path else ("audio" if solo_audio else "video")
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Exportar audio" if solo_audio else "Exportar video",
+                f"{nombre}{preset.extension}", output_filter(preset.extension))
+            if not path:
+                return
+            confirmar = False
+        else:
+            confirmar = True
 
         destino = _con_extension(Path(path), preset.extension)
         if self._media_in_use(destino):
@@ -1901,9 +2173,27 @@ class MainWindow(QMainWindow):
                 f"«{destino.name}» es material de esta secuencia. Exportar encima lo "
                 f"destruiría y la exportación saldría dañada.\n\nElige otro nombre.")
             return
+        if confirmar and destino.exists() and QMessageBox.question(
+                self, "Reemplazar archivo",
+                f"«{destino.name}» ya existe en esa carpeta. ¿Reemplazarlo?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
         self.queue_export(destino, start, end,
                           options.quality(), options.with_audio(), preset,
                           parallel=options.parallel())
+
+    def _export_base_dir(self) -> Path:
+        """Contra qué carpeta se resuelve una ruta relativa: la del proyecto, o ~/Videos."""
+        if self._path:
+            return Path(self._path).parent
+        videos = Path.home() / "Videos"
+        return videos if videos.is_dir() else Path.home()
+
+    def _default_export_path(self) -> Path:
+        """Dónde propone Exportar guardar: junto al proyecto, o en Videos si aún no se guarda."""
+        if self._path:
+            return Path(self._path).with_suffix(".mp4")
+        return self._export_base_dir() / "video.mp4"
 
     def _media_in_use(self, destino: Path) -> bool:
         """¿Ese archivo es material de algún clip del proyecto?"""
@@ -1938,7 +2228,7 @@ class MainWindow(QMainWindow):
                                 if s is not self.sequence},
                         media=dict(self.project.media), start=start, end=end,
                         preset=preset, quality=quality, with_audio=with_audio,
-                        parallel=parallel and preset.kind != AUDIO_PRESET)
+                        parallel=parallel and supports_parallel(preset))
         self.render_queue.add(job)
         self.queue_panel.show()
         self.statusBar().showMessage(
@@ -1953,7 +2243,7 @@ class MainWindow(QMainWindow):
         if not marker_ranges(self.sequence, inicio, fin):
             self.statusBar().showMessage("Pon marcadores (M) donde empieza cada parte.", 5000)
             return
-        opciones = ExportDialog(self, inicio, fin, self.sequence)
+        opciones = ExportDialog(self, inicio, fin, self.sequence, by_markers=True)
         if opciones.exec() != QDialog.Accepted:
             return
         carpeta = QFileDialog.getExistingDirectory(self, "Carpeta para los tramos")
@@ -1970,9 +2260,27 @@ class MainWindow(QMainWindow):
         if not tramos:
             self.statusBar().showMessage("No hay marcadores en el tramo.", 5000)
             return []
-        trabajos = [self.queue_export(Path(folder) / f"{nombre}{preset.extension}",
-                                      tramo.start, tramo.end, quality, with_audio, preset)
-                    for tramo, nombre in zip(tramos, numbered_names(tramos))]
+        # Ningún tramo pisa un archivo que ya existe, que es material del proyecto o que
+        # otro tramo de este mismo lote va a escribir: se le pone « (2)», « (3)»…
+        ocupados: set[Path] = set()
+        renombrados = 0
+        trabajos = []
+        for tramo, nombre in zip(tramos, numbered_names(tramos)):
+            destino = Path(folder) / f"{nombre}{preset.extension}"
+            n = 1
+            while destino.exists() or destino in ocupados or self._media_in_use(destino):
+                n += 1
+                destino = Path(folder) / f"{nombre} ({n}){preset.extension}"
+            if n > 1:
+                renombrados += 1
+            ocupados.add(destino)
+            trabajos.append(self.queue_export(destino, tramo.start, tramo.end, quality,
+                                              with_audio, preset))
+        if renombrados:
+            self.statusBar().showMessage(
+                f"{renombrados} archivo{'s' if renombrados != 1 else ''} ya existía"
+                f"{'n' if renombrados != 1 else ''}: se guardó con « (2)» para no pisarlo.", 8000)
+            return trabajos
         self.statusBar().showMessage(f"{len(trabajos)} tramos en la cola de render.", 6000)
         return trabajos
 
@@ -2065,9 +2373,9 @@ class MainWindow(QMainWindow):
                     quality: str, with_audio: bool, preset=DEFAULT_PRESET) -> bool:
         """Exporta con el preset elegido. Devuelve si el archivo quedó hecho."""
         if preset.kind == AUDIO_PRESET:
-            return self._run_audio_export(path, start, end)
+            return self._run_audio_export(path, start, end, preset)
 
-        fps = self.sequence.fps
+        fps = preset.fps or self.sequence.fps
         total = max(1, int(round((end - start) * fps)))
         ancho, alto = output_size(preset, self.sequence.width, self.sequence.height)
 
@@ -2086,16 +2394,16 @@ class MainWindow(QMainWindow):
         try:
             export_video(
                 path,
-                self._frames(start, end, fps, (ancho, alto)),
+                lambda: self._frames(start, end, fps, (ancho, alto)),
                 total,
                 ancho,
                 alto,
                 fps,
                 quality,
                 report,
-                AudioMixer(self._audio_clips(), **self.sequence.audio_mix_options())
-                .stream(start, end)
-                if with_audio and self._audio_clips() else None,
+                (lambda: AudioMixer(self._audio_clips(), **self.sequence.audio_mix_options())
+                 .stream(start, end)) if with_audio and self._audio_clips() else None,
+                **encode_args(preset),
             )
         except Cancelled:
             dialog.close()
@@ -2116,7 +2424,8 @@ class MainWindow(QMainWindow):
             f"{(end - start):.1f} s  ·  {sonido}", 10000)
         return True
 
-    def _run_audio_export(self, path: Path, start: float, end: float) -> bool:
+    def _run_audio_export(self, path: Path, start: float, end: float,
+                          preset=DEFAULT_PRESET) -> bool:
         if not self._audio_clips():
             self.statusBar().showMessage("No hay audio que exportar.", 5000)
             return False
@@ -2136,7 +2445,8 @@ class MainWindow(QMainWindow):
         try:
             export_audio(path, AudioMixer(self._audio_clips(), **self.sequence.audio_mix_options())
                          .stream(start, end),
-                         end - start, report)
+                         end - start, report, codec=encode_args(preset)["codec"],
+                         audio_kbps=encode_args(preset)["audio_kbps"])
         except Cancelled:
             dialog.close()
             return False
@@ -2169,7 +2479,7 @@ class MainWindow(QMainWindow):
         """
         plan = []
         for clip, peso in self.sequence.video_stack_at(t, self._aspect_of):
-            if isinstance(clip, (Fill, AdjustmentLayer)):
+            if isinstance(clip, (Fill, AdjustmentLayer, TransitionOp)):
                 plan.append((clip, None, peso))
                 continue
             if isinstance(clip, NestedClip):
@@ -2183,13 +2493,15 @@ class MainWindow(QMainWindow):
                 trabajo = FrameJob.make(
                     id(clip), Path(f"secuencia-{clip.sequence_id}-{firma}-{angulo}"),
                     clip.source_time(inside(clip, t)), vista.color, None,
-                    nested=(datos, firma, clip.sequence_id, medios, angulo))
+                    nested=(datos, firma, clip.sequence_id, medios, angulo),
+                    scale=self.preview_scale())
                 plan.append((clip, trabajo, peso))
                 continue
             vista = animate.view(clip, local_in(clip, t))
             trabajo = FrameJob.make(id(clip), self._preview_path(clip),
-                                    clip.source_time(inside(clip, t)), vista.color,
-                                    vista.chroma, sampling=getattr(clip, "interpolation", None))
+                                    material_time(clip, t), vista.color,
+                                    vista.chroma, sampling=getattr(clip, "interpolation", None),
+                                    scale=self.preview_scale())
             plan.append((clip, trabajo, peso))
         return plan
 
@@ -2212,8 +2524,11 @@ class MainWindow(QMainWindow):
         trabajos = []
         for clip, trabajo, peso in self._jobs_at(t):
             if trabajo is None:
-                capas.append(adjustment_layer(clip, t, peso) if isinstance(clip, AdjustmentLayer)
-                             else fill_layer(clip, peso))
+                if isinstance(clip, TransitionOp):
+                    capas.append(transition_layer(clip))
+                else:
+                    capas.append(adjustment_layer(clip, t, peso)
+                                 if isinstance(clip, AdjustmentLayer) else fill_layer(clip, peso))
                 continue
             frame = self.frames.get(trabajo) or self.frames.latest(trabajo.key)
             trabajos.append(trabajo)
@@ -2222,6 +2537,24 @@ class MainWindow(QMainWindow):
         if trabajos and HAS_PYAV:
             self.frames.request(trabajos, self._ahead(t))
         return capas
+
+    def preview_scale(self) -> int:
+        """El divisor de resolución del preview ahora: reproducción o pausa.
+
+        Solo vale para el monitor. Exportar usa `_renderer()`, que decodifica
+        siempre completo.
+        """
+        if self._res_override is not None:
+            return self._res_override
+        return self._res_play if self._playing else self._res_pause
+
+    def set_preview_resolution(self, reproduccion: int, pausa: int) -> None:
+        """Cambia las resoluciones del monitor, las recuerda y vuelve a pintar."""
+        self._res_play, self._res_pause = valid_scale(reproduccion), valid_scale(pausa)
+        if self.res_bar.scales() != (self._res_play, self._res_pause):
+            self.res_bar.set_scales(self._res_play, self._res_pause)
+        save_scales(self._res_play, self._res_pause)
+        self._render(self.timeline.playhead)
 
     def _ahead(self, t: float) -> list:
         """Los cuadros que vienen, para que al reproducir ya estén listos."""
@@ -2259,10 +2592,15 @@ class MainWindow(QMainWindow):
         if not HAS_PYAV:
             return
         t = self.timeline.playhead
-        trabajos = [trabajo for _, trabajo, _ in self._jobs_at(t) if trabajo is not None]
-        if trabajos:
-            self.frames.wait_for(trabajos, timeout=10.0)
-        self._render(t)
+        # El cuadro en limpio siempre sale a resolución completa.
+        self._res_override = 1
+        try:
+            trabajos = [trabajo for _, trabajo, _ in self._jobs_at(t) if trabajo is not None]
+            if trabajos:
+                self.frames.wait_for(trabajos, timeout=10.0)
+            self._render(t)
+        finally:
+            self._res_override = None
 
     def _frame_of(self, clip, t: float):
         """El cuadro de ese clip en ese instante, ya corregido de color.
@@ -2340,6 +2678,15 @@ class MainWindow(QMainWindow):
         La lógica vive en `model/commands.py`, donde se prueba sin ventana;
         ahí está por qué cada mitad se lleva solo lo que le toca.
         """
+        if item is None:
+            # Cuchilla con Mayús: todas las pistas, como en Premiere.
+            todos = [c for track in self.sequence.tracks for c in track.items_at(t)]
+            comando = Split(items=todos, time=t, name="Cortar todas las pistas", with_links=False)
+            if not comando.apply(self.sequence):
+                return False
+            if commit:
+                self._commit("Cortar todas las pistas")
+            return True
         comando = Split(items=[item], time=t, name="Cortar")
         if not comando.apply(self.sequence):
             return False
@@ -2722,7 +3069,8 @@ class MainWindow(QMainWindow):
         self._commit(f"Cámara {index + 1}")
         return True
 
-    def set_dissolve(self, seconds: float, kind: str | None = None) -> None:
+    def set_dissolve(self, seconds: float, kind: str | None = None,
+                     direction: str | None = None) -> None:
         """Pone una transición con el clip de la izquierda: cruzada, o
         pasando por negro o por blanco."""
         item = self.timeline.selected or self.sequence.top_clip_at(self.timeline.playhead)
@@ -2746,6 +3094,8 @@ class MainWindow(QMainWindow):
         item.dissolve = min(seconds, tope)
         if kind is not None:
             item.transition = kind
+        if direction is not None or kind is not None:
+            item.transition_dir = valid_direction(item.transition, direction or "")
         nombres = {CROSS: "Transición", DIP_BLACK: "Fundido a negro",
                    DIP_WHITE: "Fundido a blanco"}
         self._commit("Quitar transición" if seconds <= 0
@@ -2931,8 +3281,11 @@ class MainWindow(QMainWindow):
         self._render(self.timeline.playhead)
 
     def delete_selected(self) -> None:
+        if self._pen_key("delete"):
+            return          # Supr con un vértice de máscara elegido: borra el vértice, no el clip
         items = self.timeline.selected_items(with_links=False)
         if not items:
+            self.delete_gap()       # sin clips elegidos, Supr cierra el hueco seleccionado
             return
         if self._run(Delete(items=items, with_links=not self.timeline.ignore_link)):
             self.timeline.select(None)
@@ -2943,6 +3296,7 @@ class MainWindow(QMainWindow):
         """Borra y recorre lo que sigue en esa pista, para no dejar hueco."""
         item = self.timeline.selected
         if item is None:
+            self.delete_gap()
             return
         if self._run(RippleDelete(item=item, with_links=not self.timeline.ignore_link)):
             self.timeline.select(None)
@@ -3003,6 +3357,43 @@ class MainWindow(QMainWindow):
             return
         self._select_many(comando.created)
         self._fit_zoom()
+        self._scrubbed(max(c.end for c in comando.created))
+
+    def paste_insert(self) -> None:
+        """Ctrl+Shift+V: pega en el playhead empujando lo de después (sync lock)."""
+        if not self._clipboard:
+            self.statusBar().showMessage("No hay nada copiado.", 3000)
+            return
+        t = self.timeline.playhead
+        largo = max((float(e.get("offset", 0.0)) + float((e.get("data") or {}).get("duration") or 0.0)
+                     for e in self._clipboard), default=0.0)
+        if largo <= 0:
+            self.paste()
+            return
+        from vortex_studio.model import trims
+        from vortex_studio.model.commands import head_state, restore_head
+        # Si al final no cabe, todo vuelve como estaba: las listas de cada
+        # pista (los cortes agregan clips) y los tiempos de cada clip.
+        listas = [(track, list(track.clips)) for track in self.sequence.tracks]
+        estados = [(c, head_state(c)) for track in self.sequence.tracks for c in track.clips]
+        for track in trims.targeted(self.sequence) or self.sequence.tracks:
+            if track.locked:
+                continue
+            for item in list(track.items_at(t)):
+                if item.start < t - 1e-6:
+                    Split(items=[item], time=t, name="Cortar", with_links=False).apply(self.sequence)
+        trims.shift_after(self.sequence, t - 1e-6, largo)
+        comando = Paste(entries=self._clipboard, time=t)
+        if not comando.apply(self.sequence):
+            for track, lista in listas:
+                track.clips = lista
+            for clip, estado in estados:
+                restore_head(clip, estado)
+            self.statusBar().showMessage("No hay una pista libre donde pegarlo.", 4000)
+            self._refresh()
+            return
+        self._commit("Pegar e insertar")
+        self._select_many(comando.created)
         self._scrubbed(max(c.end for c in comando.created))
 
     def clipboard_source(self):
@@ -3199,6 +3590,7 @@ class MainWindow(QMainWindow):
             self.effects_panel.set_target(None if es_audio else item)
             self.audio_panel.set_target(item if es_audio else None,
                                         track if es_audio else None, self.sequence)
+            self.essential_panel.set_target(item if es_audio else None)
             self.panel.set_enabled(self.audio_panel, es_audio)
             self.panel.set_enabled(self.transform_panel, not es_audio)
             self.panel.set_enabled(self.effects_panel, not es_audio)
@@ -3358,7 +3750,10 @@ class MainWindow(QMainWindow):
             vista = multicam.angle_view(hija, angulo) if angulo is not None else hija
             render = renders[(ident, angulo)] = SequenceRenderer(vista, dict(medios),
                                                                  resolve=secuencias.get)
-        imagen = render.compose(job.time, hija.width, hija.height)
+        # La resolución de reproducción también vale aquí: se compone chico.
+        escala = max(1, job.scale)
+        imagen = render.compose(job.time, max(2, hija.width // escala),
+                                max(2, hija.height // escala))
         return color_frame(image_to_rgb_frame(imagen), job.adjust, procesador)
 
     def new_sequence(self):
@@ -3385,7 +3780,7 @@ class MainWindow(QMainWindow):
         previo = self._histories.get(ident)
         # Un objeto por secuencia: reusar el mismo y reiniciarlo borraba
         # también el de la secuencia que se acababa de guardar.
-        self.history = previo if previo is not None else History()
+        self.history = previo if previo is not None else self._new_history()
         self._adopt(destino, reset_history=previo is None)
         self._update_title()
         self.statusBar().showMessage(f"Editando «{destino.name}».", 4000)
@@ -3520,6 +3915,28 @@ class MainWindow(QMainWindow):
     def _color_changed(self) -> None:
         self._schedule("Corregir color")
 
+    # Cuentagotas y Auto de Lumetri: el panel pide, el monitor da el color.
+    def _start_color_pick(self, tipo: str) -> None:
+        self._pick_kind = tipo
+        self.preview.set_pick_mode(True)
+
+    def _color_picked(self, nx: float, ny: float) -> None:
+        color = self.preview.sample_at(nx, ny)
+        if color is not None:
+            self.color_panel.apply_pick(getattr(self, "_pick_kind", "wb"), color)
+
+    def _auto_color(self) -> None:
+        import numpy as np
+
+        imagen = self.preview.current_image()
+        if imagen is None or imagen.isNull():
+            return
+        imagen = imagen.convertToFormat(imagen.Format.Format_RGB888)
+        ancho, alto = imagen.width(), imagen.height()
+        crudo = np.frombuffer(imagen.constBits(), dtype=np.uint8).reshape(
+            alto, imagen.bytesPerLine())[:, :ancho * 3].reshape(alto, ancho, 3)
+        self.color_panel.apply_auto(crudo.copy())
+
     def _clip_committed(self, etiqueta: str) -> None:
         """Los cambios pesados del panel de clip: velocidad y transición."""
         if etiqueta.startswith("__dissolve__"):
@@ -3620,10 +4037,29 @@ class MainWindow(QMainWindow):
         sonido = objetivo if es_audio and isinstance(objetivo, Clip) else None
         self.audio_panel.set_target(sonido, pista if sonido is not None else None, self.sequence)
         self.panel.set_enabled(self.audio_panel, sonido is not None)
+        self.essential_panel.set_target(sonido)
 
         destino = seleccion if seleccion is not None else clip
         self.keyframe_editor.set_target(
             destino, local_in(destino, t) if destino is not None else 0.0)
+        self._pen_after_sync(capa, t)
+        self._sync_effect_controls(t, destino)
+
+    def _sync_effect_controls(self, t: float | None = None, destino=None) -> None:
+        """Controles de efectos: solo de un clip (no de textos ni imágenes).
+
+        Se llama también al editar las bandas del timeline, para que el panel
+        muestre al instante el nivel y los keyframes que se acaban de mover.
+        """
+        t = self.timeline.playhead if t is None else t
+        if destino is None:
+            destino = self.timeline.selected or self.sequence.top_clip_at(t)
+        es_clip = isinstance(destino, Clip)
+        pista_fx = self.sequence.track_of(destino) if es_clip else None
+        self.effect_controls.set_target(
+            destino if es_clip else None, local_in(destino, t) if es_clip else 0.0,
+            bool(pista_fx is not None and pista_fx.kind == "audio"), self.sequence.safe_fps,
+            bool(pista_fx is not None and pista_fx.locked))
 
     def normalize_loudness(self, target: float = -14.0, clips=None) -> dict:
         """Lleva cada clip de audio a `target` LUFS ajustando su volumen.
@@ -3669,6 +4105,67 @@ class MainWindow(QMainWindow):
         else:
             self.statusBar().showMessage("No hay audio que normalizar.", 4000)
         return medidas
+
+    # --- audio como en Premiere -------------------------------------------
+
+    def _mixer_live(self) -> None:
+        """Se movió un fader, una perilla o el Master: se oye ya, sin cortar el play."""
+        self._dirty = True
+        self._update_title()
+        if self._audio_on:
+            self.audio.update_strips(self.sequence.audio_mix_options())
+
+    def _essential_committed(self, label: str) -> None:
+        """Una etiqueta o un interruptor de Audio esencial: con el play en marcha se rearma la mezcla."""
+        self._commit(label)
+        if self._playing and self._audio_on:
+            origen = self.timeline.playhead
+            self._pause()
+            self._seek(origen)
+            self._play()
+
+    def audio_gain_dialog(self) -> bool:
+        """«Ganancia de audio» (Premiere, G) sobre los clips de audio seleccionados.
+
+        Devuelve True si se aplicó. El coordinador le pone la tecla.
+        """
+        from vortex_studio.media import gain
+        from vortex_studio.ui.audio_gain import AudioGainDialog
+
+        clips = [c for c in self.timeline.selected_items(with_links=False)
+                 if isinstance(c, Clip) and getattr(self._track_of(c), "kind", "") == "audio"]
+        if not clips:
+            self.statusBar().showMessage("Selecciona uno o más clips de audio para cambiar su ganancia.", 5000)
+            return False
+        texto = ""
+        if len(clips) == 1:
+            try:
+                db = gain.peak_db(clips[0])
+                texto = "silencio" if db == float("-inf") else f"{db:.1f} dB"
+            except Exception:
+                import logging
+                logging.getLogger(__name__).debug("no se pudo medir el pico", exc_info=True)
+                texto = ""
+        dialogo = AudioGainDialog(self, len(clips), texto)
+        if not dialogo.exec():
+            return False
+        return self.apply_audio_gain(clips, dialogo.mode(), dialogo.value())
+
+    def apply_audio_gain(self, clips: list, modo: str, valor: float) -> bool:
+        """Aplica la ganancia y la deja en el historial. Es lo que usa el diálogo."""
+        from vortex_studio.media import gain
+
+        hechos = gain.apply(clips, modo, valor)
+        if not hechos:
+            self.statusBar().showMessage("No hay audio que normalizar: el clip está en silencio.", 5000)
+            return False
+        self._commit("Ganancia de audio")
+        self._sync_panels(self.timeline.playhead)
+        omitidos = len(clips) - len(hechos)
+        self.statusBar().showMessage(
+            f"Ganancia aplicada a {len(hechos)} clip{'s' if len(hechos) != 1 else ''}."
+            + (f" {omitidos} en silencio, sin cambios." if omitidos else ""), 6000)
+        return True
 
     def _effects_committed(self, label: str) -> None:
         self._request_stabilization()
@@ -3819,9 +4316,13 @@ class MainWindow(QMainWindow):
         self._showing_cache = None
         self.preview.set_time(t)
         self.preview.set_layers(self._layers_at(t))
-        self.preview.set_overlays(overlays_at(self.sequence, t, self._image_for))
+        # El ancho en pantalla: una composición de Diseño se pinta a ese tamaño.
+        self.preview.set_overlays(overlays_at(
+            self.sequence, t, self._image_for,
+            int(self.preview._fit(self.preview._aspect).width() * self.preview.devicePixelRatioF())))
         self.preview.set_titles(titles_at(self.sequence, t))
         if not self.scopes.isHidden():
+            self.scopes.set_reduced(self.preview_scale() > 1)
             self.scopes.submit(self.scope_image())
 
     def _refresh(self) -> None:
@@ -3833,6 +4334,8 @@ class MainWindow(QMainWindow):
         # viejo; y alargar la secuencia no le daba recorrido a la barra. Se
         # arreglaba hasta la siguiente vuelta de la rueda.
         self.timeline.refresh()
+        if self.mixer_panel.isVisible():
+            self.mixer_panel.set_sequence(self.sequence)
 
     def _cover_scale(self, overlay) -> float:
         """Cuánto escalar una imagen para cubrir el cuadro de la secuencia.
@@ -3870,6 +4373,9 @@ class MainWindow(QMainWindow):
     # --- marcas de entrada y salida ---------------------------------------
 
     def mark_in(self) -> None:
+        if self._source_active():
+            self.source_monitor.set_in()
+            return
         t = self.timeline.playhead
         if self.timeline.mark_out is not None and t >= self.timeline.mark_out:
             self.timeline.mark_out = None
@@ -3878,6 +4384,9 @@ class MainWindow(QMainWindow):
         self._update_status()
 
     def mark_out(self) -> None:
+        if self._source_active():
+            self.source_monitor.set_out()
+            return
         t = self.timeline.playhead
         if self.timeline.mark_in is not None and t <= self.timeline.mark_in:
             self.timeline.mark_in = None
@@ -3886,6 +4395,9 @@ class MainWindow(QMainWindow):
         self._update_status()
 
     def clear_marks(self) -> None:
+        if self._source_active():
+            self.source_monitor.clear_marks()
+            return
         self.timeline.mark_in = self.timeline.mark_out = None
         self.timeline.update()
         self._update_status()
@@ -3896,6 +4408,11 @@ class MainWindow(QMainWindow):
         # Desde el menú, `triggered` manda `checked` (un bool) como primer
         # argumento: el marcador quedaba llamado False y su diálogo tronaba.
         name = name if isinstance(name, str) else ""
+        # M otra vez sobre un marcador lo abre para editarlo, como en Premiere.
+        existente = self.sequence.marker_near(self.timeline.playhead)
+        if existente is not None and not name:
+            self.edit_marker(existente)
+            return
         self.sequence.add_marker(self.timeline.playhead, name)
         self._commit("Poner marcador")
 
@@ -3933,28 +4450,41 @@ class MainWindow(QMainWindow):
     # --- reproducción -----------------------------------------------------
 
     def toggle_play(self) -> None:
-        self._pause() if self._playing else self._play()
+        if self._source_active():
+            self.source_monitor.toggle_play()
+            return
+        if self._playing:
+            self._pause()
+            return
+        self._direction = 1         # la barra espaciadora siempre va hacia adelante
+        self._play()
 
     def _play(self) -> None:
         if self.sequence.duration <= 0:
             return
 
         start, end = self._range()
-        if self.timeline.playhead >= end - 1e-6:
+        atras = self._direction < 0
+        if not atras and self.timeline.playhead >= end - 1e-6:
             self._seek(start)
+        if atras and self.timeline.playhead <= start + 1e-6:
+            return
 
         self._playing = True
         self._origin = self.timeline.playhead
         self._elapsed.start()
         self.timeline.reset_follow()
 
-        # El audio solo acompaña a velocidad normal. A otras velocidades se
-        # oiría con el tono cambiado, que es peor que no oírlo.
-        self._audio_on = (
-            self._speed == 1.0
-            and self.audio.start(self._audio_clips(), self._origin, end,
-                                 self.sequence.audio_mix_options())
-        )
+        # El audio acompaña a todas las velocidades, como en Premiere: más
+        # rápido o más lento sin cambiar el tono, y al revés hacia atrás.
+        if atras:
+            self._audio_on = self.audio.start(self._audio_clips(), start, self._origin,
+                                              self.sequence.audio_mix_options(),
+                                              rate=self._speed, reverse=True)
+        else:
+            self._audio_on = self.audio.start(self._audio_clips(), self._origin, end,
+                                              self.sequence.audio_mix_options(),
+                                              rate=self._speed)
 
         self._clock.start(self._interval())
         self.transport.set_playing(True)
@@ -3967,7 +4497,10 @@ class MainWindow(QMainWindow):
         self.audio.stop()
         self._audio_on = False
         self.meter.reset()
+        self.mixer_panel.reset_meters()
         self.transport.set_playing(False)
+        if self._res_play != self._res_pause:
+            self._render(self.timeline.playhead)    # al pausar, el cuadro se rehace a la resolución de pausa
 
     def _interval(self) -> int:
         """Cada cuánto revisar: un tercio de cuadro, para no perder ninguno.
@@ -3984,17 +4517,33 @@ class MainWindow(QMainWindow):
         # Con sonido, la referencia es lo que ya salió por la tarjeta; sin
         # él, el reloj de la interfaz.
         if self._audio_on:
-            t = self._origin + self.audio.position()
+            t = self._origin + self._direction * self.audio.position()
         else:
-            t = self._origin + (self._elapsed.elapsed() / 1000.0) * self._speed
+            t = self._origin + self._direction * (self._elapsed.elapsed() / 1000.0) * self._speed
 
+        if self._direction < 0 and t <= start:
+            if self._loop:
+                # Hacia atrás con repetir: vuelve a empezar desde la salida.
+                self._origin = end
+                self._elapsed.restart()
+                if self._audio_on:
+                    self._audio_on = self.audio.start(self._audio_clips(), start, end,
+                                                      self.sequence.audio_mix_options(),
+                                                      rate=self._speed, reverse=True)
+                self._seek(end)
+                return
+            self._pause()
+            self._seek(start)
+            return
         if t >= end:
             if self._loop:
                 self._origin = start
                 self._elapsed.restart()
                 if self._audio_on:
+                    # A la misma velocidad: sin `rate` la segunda vuelta sonaba a 1×.
                     self._audio_on = self.audio.start(self._audio_clips(), start, end,
-                                                      self.sequence.audio_mix_options())
+                                                      self.sequence.audio_mix_options(),
+                                                      rate=self._speed)
                 self._seek(start)
                 return
             self._pause()
@@ -4002,7 +4551,10 @@ class MainWindow(QMainWindow):
             return
 
         if self._audio_on:
-            self.meter.set_levels(*self.audio.levels())
+            izq, der, limitado = self.audio.levels()
+            self.meter.set_levels(izq, der, limitado)
+            if self.mixer_panel.isVisible():
+                self.mixer_panel.set_levels(self.audio.track_levels(), (izq, der))
 
         # Al cuadro exacto: los cuadros adelantados se encargan en múltiplos
         # del cuadro, y un instante suelto nunca daría con ellos en el búfer.
@@ -4015,10 +4567,15 @@ class MainWindow(QMainWindow):
         self._origin = self.timeline.playhead
         self._elapsed.restart()
 
+        cambio = abs(speed - self._speed) > 1e-9
         self._speed = speed
         self.transport.set_speed(speed)
         if self._playing:
             self._clock.start(self._interval())
+            if cambio and self._audio_on:
+                # El sonido se armó para la velocidad de antes: se rearma.
+                self._pause()
+                self._play()
 
     def _shift_speed(self, direction: int) -> None:
         index = SPEEDS.index(self._speed) if self._speed in SPEEDS else SPEEDS.index(1.0)
@@ -4063,7 +4620,8 @@ class MainWindow(QMainWindow):
         # tecla de "suelta lo que estoy haciendo", y un editor que la usara
         # para otra cosa sorprendería.
         if event.key() == Qt.Key_Escape:
-            self.timeline.select(None)
+            if not self._pen_key("escape"):
+                self.timeline.select(None)
         else:
             super().keyPressEvent(event)
 
@@ -4108,10 +4666,12 @@ class MainWindow(QMainWindow):
         self.cache_worker.shutdown()
         self.proxies.shutdown()
         self.stabilizer.shutdown()
+        self.text_panel_dock.worker.shutdown()
 
         self._clock.stop()
         self._autosave_timer.stop()
         self.audio.stop()
+        self.source_monitor.close_server()
         if self._fullscreen:
             self.preview.close()
         # Cierre normal: el usuario ya decidió guardar o descartar, así que
@@ -4120,17 +4680,27 @@ class MainWindow(QMainWindow):
         self._clear_autosave()
         versions.release(self._path, self._session)
         self._close_sources()
+        self.timeline.thumbs.shutdown()
         self.frames.close()
         super().closeEvent(event)
 
 
-def _con_extension(path: Path, extension: str) -> Path:
-    """Le pone la extensión sin comerse el nombre.
+def output_filter(extension: str) -> str:
+    """«Video MP4 (*.mp4)»: el filtro del diálogo de guardar para ese formato."""
+    from vortex_studio.media.codecs import FORMATOS
 
-    `with_suffix` toma todo lo que va tras el último punto como extensión:
-    «corte final v1.2» salía como «corte final v1.mp4», otro archivo.
+    return f"{FORMATOS.get(extension.lower(), extension.upper())} (*{extension.lower()})"
+
+
+def _con_extension(path: Path, extension: str) -> Path:
+    """Le pone la extensión sin comerse el nombre ni duplicarla.
+
+    «corte final v1.2» sigue siendo «corte final v1.2.mp4» (no es una extensión
+    de video), pero «video.mov» con MP4 da «video.mp4». Ver `codecs.con_extension`.
     """
-    return path if path.suffix.lower() == extension.lower() else Path(f"{path}{extension}")
+    from vortex_studio.media.codecs import con_extension
+
+    return con_extension(path, extension)
 
 
 def open_error_text(error) -> str:
@@ -4140,179 +4710,3 @@ def open_error_text(error) -> str:
         return ("El archivo parece incompleto o dañado; pasa cuando una descarga se "
                 "cortó. Vuelve a bajarlo o revisa que abra en otro reproductor.")
     return texto
-
-
-class ExportDialog(QDialog):
-    """Qué se va a exportar, con qué preset y qué calidad, antes de pedir el archivo."""
-
-    FPS_CHOICES = (None, 24.0, 25.0, 30.0, 50.0, 60.0)
-
-    def __init__(self, parent, start: float, end: float, sequence) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Exportar")
-        self.setMinimumWidth(400)
-        self._sequence = sequence
-
-        marked = (start, end) != (0.0, sequence.duration)
-        rango = (f"{timecode(start, sequence.fps)} → {timecode(end, sequence.fps)}"
-                 f"{'   (entre las marcas)' if marked else ''}")
-
-        self._preset = QComboBox()
-        self._fill_presets(DEFAULT_PRESET.name)
-
-        self._descripcion = QLabel()
-        self._descripcion.setWordWrap(True)
-        self._descripcion.setStyleSheet("color:#7d838c; font-size:11px;")
-
-        self._size = QLabel()
-
-        self._quality = QComboBox()
-        self._quality.addItems(QUALITY.keys())
-        self._quality.setCurrentText("Normal")
-
-        self._fps = QComboBox()
-        for valor in self.FPS_CHOICES:
-            self._fps.addItem(f"Los de la secuencia ({sequence.fps:g})" if valor is None
-                              else f"{valor:g}", valor)
-
-        pistas = sum(len(t.clips) for t in sequence.audio_tracks())
-        self._hay_audio = pistas > 0
-        self._audio = QCheckBox(f"Incluir audio ({pistas} clip{'s' if pistas != 1 else ''})")
-        self._audio.setChecked(self._hay_audio)
-        self._audio.setEnabled(self._hay_audio)
-
-        from vortex_studio.media.segments import default_workers
-
-        self._parallel = QCheckBox(f"Render en paralelo ({default_workers()} segmentos a la vez)")
-        self._parallel.setToolTip("Parte el video en segmentos, los exporta a la vez en varios "
-                                  "núcleos y los une sin volver a codificar")
-
-        self._preset_name = QLineEdit()
-        self._preset_name.setPlaceholderText("Nombre para guardar estos ajustes")
-        self._save_preset = QPushButton("Guardar preset")
-        self._save_preset.clicked.connect(lambda: self.save_current_as(self._preset_name.text()))
-        self._delete_preset = QPushButton("Borrar")
-        self._delete_preset.clicked.connect(self.delete_current)
-        self._preset_msg = QLabel("")
-        self._preset_msg.setStyleSheet("color:#7d838c; font-size:10px;")
-        fila = QHBoxLayout()
-        fila.addWidget(self._preset_name, 1)
-        fila.addWidget(self._save_preset)
-        fila.addWidget(self._delete_preset)
-
-        form = QFormLayout()
-        form.addRow("Preset:", self._preset)
-        form.addRow("", self._descripcion)
-        form.addRow("Tramo:", QLabel(rango))
-        form.addRow("Duración:", QLabel(f"{end - start:.2f} s"))
-        form.addRow("Tamaño:", self._size)
-        form.addRow("Cuadros por segundo:", self._fps)
-        form.addRow("Calidad:", self._quality)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.button(QDialogButtonBox.Ok).setText("Exportar")
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        self._ok = buttons.button(QDialogButtonBox.Ok)
-
-        layout = QVBoxLayout(self)
-        layout.addLayout(form)
-        layout.addWidget(self._audio)
-        layout.addWidget(self._parallel)
-        layout.addLayout(fila)
-        layout.addWidget(self._preset_msg)
-        layout.addWidget(buttons)
-
-        self._preset.currentTextChanged.connect(self._preset_changed)
-        self._preset_changed(self._preset.currentText())
-
-    def _fill_presets(self, elegido: str) -> None:
-        self._preset.blockSignals(True)
-        self._preset.clear()
-        self._preset.addItems([p.name for p in all_presets()])
-        self._preset.setCurrentText(elegido)
-        self._preset.blockSignals(False)
-
-    def _preset_changed(self, nombre: str) -> None:
-        """Lo que no aplica al preset se apaga, en vez de ignorarse en silencio."""
-        preset = by_name(nombre)
-        self._descripcion.setText(preset.description)
-        self._delete_preset.setEnabled(preset.user)
-        if preset.quality:
-            self._quality.setCurrentText(preset.quality)
-        indice = self._fps.findData(preset.fps)
-        self._fps.setCurrentIndex(indice if indice >= 0 else 0)
-
-        if preset.kind == AUDIO_PRESET:
-            self._size.setText("solo audio")
-            self._quality.setEnabled(False)
-            self._fps.setEnabled(False)
-            self._audio.setChecked(self._hay_audio)
-            self._audio.setEnabled(False)
-            self._parallel.setEnabled(False)
-            self._ok.setEnabled(self._hay_audio)
-            if not self._hay_audio:
-                self._descripcion.setText("La secuencia no tiene audio que exportar.")
-        else:
-            ancho, alto = output_size(preset, self._sequence.width, self._sequence.height)
-            self._size.setText(f"{ancho} × {alto}")
-            self._quality.setEnabled(True)
-            self._fps.setEnabled(True)
-            self._audio.setEnabled(self._hay_audio)
-            self._parallel.setEnabled(True)
-            self._ok.setEnabled(True)
-
-    def save_current_as(self, nombre: str):
-        """Guarda preset, calidad y cuadros por segundo con ese nombre."""
-        from dataclasses import replace
-
-        base = by_name(self._preset.currentText())
-        try:
-            nuevo = save_user_preset(replace(base, name=nombre.strip(), quality=self.quality(),
-                                             fps=self.fps(), description="Preset propio."))
-        except ValueError as error:
-            self._preset_msg.setText(str(error))
-            return None
-        self._fill_presets(nuevo.name)
-        self._preset_changed(nuevo.name)
-        self._preset_msg.setText(f"Guardado «{nuevo.name}».")
-        return nuevo
-
-    def delete_current(self) -> bool:
-        nombre = self._preset.currentText()
-        if QMessageBox.question(self, "Borrar preset",
-                                f"¿Borrar el preset «{nombre}»? No se puede deshacer.",
-                                QMessageBox.Yes | QMessageBox.No,
-                                QMessageBox.No) != QMessageBox.Yes:
-            return False
-        if not delete_user_preset(nombre):
-            return False
-        self._fill_presets(DEFAULT_PRESET.name)
-        self._preset_changed(DEFAULT_PRESET.name)
-        self._preset_msg.setText(f"Borrado «{nombre}».")
-        return True
-
-    def preset(self):
-        """El preset elegido, tal cual está guardado."""
-        return by_name(self._preset.currentText())
-
-    def export_preset(self):
-        """El preset con los cuadros por segundo y la calidad que quedaron en el diálogo."""
-        from dataclasses import replace
-
-        elegido = self.preset()
-        if elegido.kind == AUDIO_PRESET:
-            return elegido
-        return replace(elegido, fps=self.fps(), quality=self.quality())
-
-    def quality(self) -> str:
-        return self._quality.currentText()
-
-    def fps(self) -> float | None:
-        return self._fps.currentData()
-
-    def with_audio(self) -> bool:
-        return self._audio.isChecked()
-
-    def parallel(self) -> bool:
-        return self._parallel.isEnabled() and self._parallel.isChecked()

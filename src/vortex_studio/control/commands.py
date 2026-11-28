@@ -562,7 +562,7 @@ def transicion(window, args):
     if segundos > 0 and pista.before(item) is None:
         raise CommandError("La transición necesita otro clip pegado a la izquierda de este.")
     _show(window, "puso una transición", item, item.start)
-    window.set_dissolve(segundos, args.get("tipo"))
+    window.set_dissolve(segundos, args.get("tipo"), args.get("direccion"))
     return {"transicion": round(getattr(item, "dissolve", 0.0), 3),
             "tipo": getattr(item, "transition", "")}
 

@@ -7,11 +7,18 @@ Editor de video no lineal. Parte de Vortex Suite.
 Las funciones de DaVinci Resolve, CapCut, Premiere Pro y After Effects, pero
 fáciles de usar. La capacidad sí; la complejidad no.
 
-> ### ✅ Versión 2.0 — `2.0.0`
+> ### ✅ Versión 2.1 — `2.1.0`
 >
-> **Ahora también fotos.** Al abrir eliges Video o **Fotos**: Vortex Photo es un
+> **Hecho Premiere Pro.** Las teclas, las herramientas y los paneles de
+> Premiere: J/K/L con sonido, rizo, rodante, deslizar, monitor de origen con
+> insertar y sobrescribir, Controles de efectos, Lumetri Color, mezclador,
+> espacios de trabajo, carpetas y máscaras con pluma. Además, **Diseño**:
+> gráficos animados como en After Effects, con Gráficos esenciales en el
+> editor. Pasa 3054 pruebas automáticas.
+>
+> **La 2.0: ahora también fotos.** Al abrir eliges Video o **Fotos**: Vortex Photo es un
 > lienzo con capas, filtros, ajustes, texto, formas, máscaras y modos de fusión,
-> fácil de usar. Pasa 2190 pruebas automáticas.
+> fácil de usar.
 >
 > **La 1.0.** Se cerró todo lo que se sentía roto: el audio sigue a las
 > transiciones, la mezcla ya no recorta y tiene medidor, el timeline se
@@ -42,9 +49,9 @@ están los ejecutables de cada versión.
 
 **Windows** (64 bits):
 
-- `VortexStudio-2.0.0-windows-x64-instalador.exe` lo instala y lo agrega al
+- `VortexStudio-2.1.0-windows-x64-instalador.exe` lo instala y lo agrega al
   menú Inicio. No pide permisos de administrador.
-- `VortexStudio-2.0.0-windows-x64-portable.zip` es la versión portátil:
+- `VortexStudio-2.1.0-windows-x64-portable.zip` es la versión portátil:
   descomprime y abre `vortex-studio.exe`.
 
 Los ejecutables no están firmados, así que Windows puede avisar con
@@ -54,8 +61,8 @@ SmartScreen: **Más información → Ejecutar de todas formas**.
 o posteriores; con PulseAudio o PipeWire, que traen todos los escritorios):
 
 ```bash
-tar xzf VortexStudio-2.0.0-linux-x86_64.tar.gz
-cd VortexStudio-2.0.0-linux-x86_64
+tar xzf VortexStudio-2.1.0-linux-x86_64.tar.gz
+cd VortexStudio-2.1.0-linux-x86_64
 ./instalar.sh
 ```
 
@@ -218,53 +225,83 @@ guardan en `atajos.json`, en la carpeta de configuración del sistema
 (`~/.config/vortex-studio/` en Linux). El editor no deja poner `Ctrl+Alt`
 —en teclado latinoamericano es AltGr— ni dos acciones con la misma tecla.
 
-Estos son los de fábrica:
+Los de fábrica son **los de Premiere Pro**: si vienes de Premiere, editas con
+las manos sin aprender nada. Donde Premiere usa `Ctrl+Alt` (en teclado
+latinoamericano es AltGr) o `Alt+Mayús` (cambia el idioma del teclado en
+Windows y en Vortexine's OS) va la tecla más parecida. ¿Te sabías los de antes? En el mismo diálogo, **Distribución →
+Vortex clásico** los regresa con un clic.
 
 | Archivo | |
 |---|---|
 | `Ctrl+N` / `Ctrl+O` | Nuevo / abrir proyecto |
 | `Ctrl+S` / `Ctrl+Shift+S` | Guardar / guardar como |
 | `Ctrl+I` | Importar video, audio o imagen |
-| `Ctrl+E` | Exportar (video o solo audio) |
+| `Ctrl+M` | Exportar medios |
 | `Ctrl+Shift+E` | Exportar el cuadro actual a PNG |
+| `Ctrl+B` | Nueva carpeta en el panel Proyecto |
+| `Alt+1` … `6` | Espacio de trabajo: Edición, Color, Audio, Efectos, Gráficos, Montaje |
+
+| Herramientas | |
+|---|---|
+| `V` | Selección |
+| `A` | Selección de pista hacia adelante |
+| `B` / `N` | Edición de rizo (ripple) / rodante (rolling) |
+| `R` | Ajuste de velocidad (rate stretch) |
+| `C` | Cuchilla |
+| `Y` / `U` | Desplazar (slip) / deslizar (slide) |
+| `P` | Pluma: máscara libre en el monitor |
+| `H` / `Z` | Mano / zoom |
 
 | Editar | |
 |---|---|
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Deshacer / rehacer |
-| `V` / `C` / `Y` | Herramienta selección / navaja / deslizar (slip) |
-| `S` / `Ctrl+K` | Dividir en el playhead |
-| `Alt+,` / `Alt+.` | Deslizar el contenido un cuadro atrás / adelante |
-| `Ctrl+D` | Duplicar |
+| `Ctrl+K` / `Ctrl+Shift+K` | Agregar edición / en todas las pistas |
+| `Q` / `W` | Recortar con rizo el corte anterior / siguiente hasta el playhead |
+| `E` | Extender la edición seleccionada hasta el playhead |
+| `,` / `.` | Insertar / sobrescribir desde el monitor de origen |
+| `;` / `'` | Elevar / extraer lo que hay entre las marcas |
+| `F` / `Shift+R` | Coincidir fotograma / coincidir inverso |
+| `Alt+,` / `Alt+.` | Desplazar el contenido un cuadro atrás / adelante |
+| `Alt+←` / `Alt+→` | Mover el clip un cuadro |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copiar / cortar / pegar clips |
-| `Ctrl+Shift+V` | Pegar atributos (color, transformación, velocidad…) |
+| `Ctrl+Shift+V` / `Shift+V` | Pegar e insertar / pegar atributos |
+| `Ctrl+A` / `Ctrl+Shift+A` | Seleccionar todo / anular la selección |
 | `Ctrl+L` | Enlazar o desenlazar video y audio |
-| `Ctrl+/` | Atajos de teclado |
-| `Ctrl+Shift+D` | Fundir entrada y salida del clip |
-| `Ctrl+Shift+F` | Congelar el cuadro actual |
-| `Ctrl+Shift+K` | Poner keyframe de toda la transformación |
-| `Ctrl+Shift+P` | Cuadro dentro de cuadro |
-| `Supr` / `Shift+Supr` | Eliminar / eliminar cerrando el hueco |
-| `Ctrl+T` / `Ctrl+Shift+T` | Insertar texto / subtítulo |
-
-| Reproducción | |
-|---|---|
-| `Espacio` | Reproducir / pausar |
-| `←` `→` | Cuadro a cuadro |
-| `Shift`+flechas / `Ctrl`+flechas | Saltar 1 s / 10 s |
-| `Inicio` / `Fin` | Ir al inicio / al final |
-| `J` `K` `Shift+L` | Más lento / normal / más rápido |
-| `L` | Repetir |
-| `Ctrl+Shift+A` / `Ctrl+Shift+B` | Transición cruzada / fundido a negro con el clip anterior |
-| `I` `O` / `Ctrl+Shift+X` | Marcar entrada, salida / quitar marcas |
-| `M` / `Shift+M` | Poner marcador / editarlo: nombre, nota y color |
-| `Alt+Shift+M` | Marcador dentro del clip seleccionado |
-| `Shift+K` | Editor de keyframes |
-| `Enter` | Renderizar la zona (entre marcas, o todo) |
 | `Ctrl+Shift+N` | Anidar la selección en una secuencia |
+| `Supr` / `Shift+Supr` | Eliminar / eliminar con rizo |
+| `Ctrl+D` / `Ctrl+Shift+D` / `Shift+D` | Transición de video / de audio / las dos por defecto |
+| `Ctrl+Shift+B` | Fundido a negro |
+| `Ctrl+R` | Velocidad/duración |
+| `G` | Ganancia de audio |
+| `Ctrl+Shift+F` | Congelar el cuadro actual |
+| `Alt+K` / `Shift+K` | Keyframe de todo / editor de keyframes |
+| `Ctrl+Shift+P` | Cuadro dentro de cuadro |
+| `Ctrl+T` / `Ctrl+Shift+T` | Insertar texto / subtítulo |
+| `Ctrl+/` | Atajos de teclado |
+
+| Reproducción y navegación | |
+|---|---|
+| `Espacio` | Reproducir / detener |
+| `J` `K` `L` | Atrás / detener / adelante; otra vez `J` o `L`: 2× y 4×, con sonido |
+| `Shift+J` / `Shift+L` | Cámara lenta (½× y ¼×) hacia atrás / adelante |
+| `Ctrl+Shift+Espacio` | Reproducir de la entrada a la salida |
+| `←` `→` / `Shift`+flechas | Un cuadro / cinco cuadros |
+| `Ctrl+←` / `Ctrl+→` | Diez segundos |
+| `↑` `↓` / `Shift+↑` `Shift+↓` | Corte anterior / siguiente (en las pistas de destino / en todas) |
+| `Inicio` / `Fin` | Ir al inicio / al final |
+| `I` `O` / `X` / `/` | Marcar entrada, salida / el clip / la selección |
+| `Shift+I` / `Shift+O` | Ir a la entrada / a la salida |
+| `Ctrl+Shift+I` / `Ctrl+Shift+O` / `Ctrl+Shift+X` | Quitar la entrada / la salida / las dos |
+| `M` | Poner marcador (sobre uno, lo edita: nombre, nota y color) |
+| `Shift+M` / `Ctrl+Shift+M` | Marcador siguiente / anterior |
+| `Shift+X` | Marcador dentro del clip seleccionado |
+| `Enter` | Renderizar la zona (entre marcas, o todo) |
 | `1` `2` `3` `4` | Cortar a esa cámara en una multicámara |
-| `Shift+↓` `Shift+↑` | Marcador siguiente / anterior |
-| `F` | Pantalla completa |
+| `S` | Imán del timeline |
 | `=` / `-` / `Shift+Z` | Acercar / alejar / ajustar el timeline |
+| `Ctrl+=` / `Ctrl+-` | Agrandar / achicar las pistas de video |
+| `Alt++` / `Alt+-` | Agrandar / achicar las pistas de audio |
+| `Ctrl+\|` | Pantalla completa (la tecla de arriba a la izquierda) |
 
 En el timeline: la rueda lo recorre a los lados y `Ctrl`+rueda hace zoom sin
 mover lo que está bajo el cursor; abajo hay una barra para recorrerlo y en la

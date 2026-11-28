@@ -67,7 +67,8 @@ def test_los_de_fabrica_no_tienen_problemas(qapp):
 
 def test_los_de_fabrica_se_entienden_todos(qapp):
     for clave, (_, tecla) in DEFAULTS.items():
-        assert normalize(tecla), f"{clave}: no se entiende «{tecla}»"
+        # Vacío vale: en la distribución de Premiere hay acciones sin tecla.
+        assert normalize(tecla) is not None, f"{clave}: no se entiende «{tecla}»"
 
 
 def test_una_secuencia_de_dos_teclas_no_se_acepta(qapp):
@@ -85,15 +86,15 @@ def test_sin_archivo_salen_los_de_siempre(config):
 
 
 def test_un_cambio_valido_se_aplica(config):
-    escribir(config, {"editar.cortar": "Ctrl+B"})
+    escribir(config, {"editar.cortar": "Ctrl+Shift+J"})
     mapa, problemas = load_shortcuts()
-    assert mapa["editar.cortar"] == "Ctrl+B"
+    assert mapa["editar.cortar"] == "Ctrl+Shift+J"
     assert mapa["editar.duplicar"] == defaults()["editar.duplicar"]
     assert problemas == []
 
 
 def test_una_accion_desconocida_se_ignora(config):
-    escribir(config, {"editar.teletransportar": "Ctrl+B"})
+    escribir(config, {"editar.teletransportar": "Ctrl+Shift+J"})
     mapa, problemas = load_shortcuts()
     assert mapa == defaults()
     assert any("teletransportar" in p for p in problemas)
@@ -114,11 +115,11 @@ def test_ctrl_alt_se_rechaza(config):
 
 
 def test_dos_acciones_con_la_misma_tecla(config):
-    escribir(config, {"editar.cortar": "Ctrl+B", "editar.duplicar": "Ctrl+B"})
+    escribir(config, {"editar.cortar": "Ctrl+Shift+J", "editar.duplicar": "Ctrl+Shift+J"})
     mapa, problemas = load_shortcuts()
-    con_b = [c for c, t in mapa.items() if t == "Ctrl+B"]
+    con_b = [c for c, t in mapa.items() if t == "Ctrl+Shift+J"]
     assert con_b == ["editar.cortar"]
-    assert any("piden Ctrl+B" in p for p in problemas)
+    assert any("piden Ctrl+Shift+J" in p for p in problemas)
 
 
 def test_se_le_puede_quitar_la_tecla_a_una_accion(config):
@@ -140,7 +141,7 @@ def test_una_tecla_pedida_desplaza_a_la_de_fabrica(config):
 @pytest.mark.parametrize("pedidos", [
     {"editar.cortar": "C", "editar.duplicar": "V", "reproducir.play": "C"},
     {"navegar.inicio": "End", "navegar.final": "Home"},
-    {k: "Ctrl+B" for k in list(DEFAULTS)[:6]},
+    {k: "Ctrl+Shift+J" for k in list(DEFAULTS)[:6]},
 ])
 def test_nunca_quedan_teclas_repetidas(qapp, pedidos):
     mapa, _ = validate(pedidos)
@@ -169,7 +170,7 @@ def test_un_archivo_con_otra_forma_no_truena(config):
 
 def test_guardar_y_volver_a_leer(config):
     mapa = defaults()
-    mapa["reproducir.play"] = "P"
+    mapa["reproducir.play"] = "F9"
     save_shortcuts(mapa)
     leido, problemas = load_shortcuts()
     assert leido == mapa
@@ -184,18 +185,18 @@ def test_se_guarda_en_la_carpeta_de_configuracion(config):
 
 
 def test_el_archivo_trae_todas_las_acciones(config):
-    save_shortcuts({"editar.cortar": "Ctrl+B"})
+    save_shortcuts({"editar.cortar": "Ctrl+Shift+J"})
     datos = json.loads(shortcuts_path().read_text(encoding="utf-8"))
     assert set(datos["atajos"]) == set(DEFAULTS)
-    assert datos["atajos"]["editar.cortar"] == "Ctrl+B"
+    assert datos["atajos"]["editar.cortar"] == "Ctrl+Shift+J"
 
 
 # --- la ventana -----------------------------------------------------------
 
 def test_la_ventana_usa_el_mapa(config, nueva_ventana):
-    escribir(config, {"editar.cortar": "Ctrl+B"})
+    escribir(config, {"editar.cortar": "Ctrl+Shift+J"})
     w = nueva_ventana()
-    assert tecla(w._actions["editar.cortar"]) == "Ctrl+B"
+    assert tecla(w._actions["editar.cortar"]) == "Ctrl+Shift+J"
 
 
 def test_cada_accion_del_mapa_existe_en_la_ventana(ventana):
@@ -213,18 +214,18 @@ def test_ninguna_accion_tiene_tecla_fuera_del_mapa(ventana):
 
 def test_escribir_una_tecla_a_mano_truena(ventana):
     with pytest.raises(KeyError):
-        ventana._action(ventana.menuBar().addMenu("x"), "Algo", "Ctrl+B", lambda: None)
+        ventana._action(ventana.menuBar().addMenu("x"), "Algo", "Ctrl+Shift+J", lambda: None)
 
 
 def test_cambiar_atajos_en_vivo(ventana):
     mapa = dict(ventana.shortcuts)
-    mapa["reproducir.play"] = "P"
+    mapa["reproducir.play"] = "F9"
     ventana.apply_shortcuts(mapa)
 
     play = ventana._actions["reproducir.play"]
-    assert tecla(play) == "P"
+    assert tecla(play) == "F9"
     assert play in ventana._plain_actions
-    assert ventana.shortcuts["reproducir.play"] == "P"
+    assert ventana.shortcuts["reproducir.play"] == "F9"
 
 
 def test_una_tecla_con_ctrl_deja_de_apagarse_al_escribir(ventana):
@@ -299,12 +300,12 @@ def test_escape_sigue_deseleccionando(ventana, media):
 
 def test_el_editor_guarda_y_la_ventana_cambia(config, ventana):
     dialogo = ShortcutsDialog(ventana, ventana.shortcuts)
-    dialogo.set_value("editar.cortar", "Ctrl+B")
+    dialogo.set_value("editar.cortar", "Ctrl+Shift+J")
     assert dialogo.apply()
 
-    assert load_shortcuts()[0]["editar.cortar"] == "Ctrl+B"
+    assert load_shortcuts()[0]["editar.cortar"] == "Ctrl+Shift+J"
     ventana.apply_shortcuts(dialogo.mapping)
-    assert tecla(ventana._actions["editar.cortar"]) == "Ctrl+B"
+    assert tecla(ventana._actions["editar.cortar"]) == "Ctrl+Shift+J"
 
 
 def test_el_editor_no_guarda_teclas_repetidas(config, ventana):
@@ -325,7 +326,7 @@ def test_el_editor_rechaza_ctrl_alt(config, ventana):
 
 def test_restablecer_todo(config, ventana):
     dialogo = ShortcutsDialog(ventana, ventana.shortcuts)
-    dialogo.set_value("editar.cortar", "Ctrl+B")
+    dialogo.set_value("editar.cortar", "Ctrl+Shift+J")
     dialogo.set_value("herramienta.navaja", "")
     dialogo.reset_defaults()
     assert dialogo.values() == defaults()

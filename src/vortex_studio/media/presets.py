@@ -1,7 +1,7 @@
 """Presets de exportación: los que se usan, no un panel de cuarenta opciones.
 
 Premiere abre la exportación con decenas de parámetros, y casi todos se
-dejan como vienen. Aquí hay cuatro, y cada uno dice para qué sirve:
+dejan como vienen. Aquí hay cuatro básicos (y abajo los de Media Encoder), y cada uno dice para qué sirve:
 
 - **Tamaño de la secuencia**: sale igual que lo que ves;
 - **H.264 1080p** y **H.264 4K**: los dos tamaños que piden redes y
@@ -36,6 +36,13 @@ class ExportPreset:
     quality: str | None = None      # None: la que se elija en el diálogo
     fps: float | None = None        # None: la de la secuencia
     user: bool = False              # lo guardó el usuario: se puede borrar
+    # --- lo de Media Encoder (todo con valor por omisión: los presets.json viejos abren igual)
+    codec: str = "h264"             # h264, hevc, av1, prores, dnxhr, gif; o aac / wav si es audio
+    width: int | None = None        # tamaño fijo (TikTok 1080×1920); manda sobre short_side
+    height: int | None = None
+    bitrate_mbps: float | None = None   # None: calidad constante (CRF en CPU, CQ en NVIDIA)
+    hardware: str = "auto"          # auto: NVIDIA si hay; hardware; software
+    audio_kbps: int = 192
 
 
 PRESETS = (
@@ -46,7 +53,36 @@ PRESETS = (
     ExportPreset("H.264 4K", VIDEO, 2160, ".mp4",
                  "Para pantallas grandes o para guardar. Tarda bastante más."),
     ExportPreset("Solo audio (AAC)", AUDIO, None, ".m4a",
-                 "Nada más el sonido, con todas las pistas mezcladas."),
+                 "Nada más el sonido, con todas las pistas mezcladas.", codec="aac"),
+    # --- como los de Premiere / Media Encoder -------------------------------
+    ExportPreset("Coincidir con la secuencia (alta calidad)", VIDEO, None, ".mp4",
+                 "Mismo tamaño y cuadros que la secuencia, H.264 con calidad alta.",
+                 quality="Alta"),
+    ExportPreset("YouTube 1080p", VIDEO, 1080, ".mp4",
+                 "H.264 Full HD a 16 Mbps, lo que recomienda YouTube.", bitrate_mbps=16.0),
+    ExportPreset("YouTube 4K", VIDEO, 2160, ".mp4",
+                 "H.264 UHD a 45 Mbps para subir en 4K.", bitrate_mbps=45.0),
+    ExportPreset("TikTok / Reels / Shorts 9:16", VIDEO, None, ".mp4",
+                 "Vertical 1080×1920 a 12 Mbps.", bitrate_mbps=12.0, width=1080, height=1920),
+    ExportPreset("Instagram 4:5", VIDEO, None, ".mp4",
+                 "Retrato 1080×1350 a 10 Mbps para el feed.", bitrate_mbps=10.0,
+                 width=1080, height=1350),
+    ExportPreset("H.265 (HEVC) 4K", VIDEO, 2160, ".mp4",
+                 "UHD con la mitad del peso de H.264 a 25 Mbps.", codec="hevc",
+                 bitrate_mbps=25.0),
+    ExportPreset("ProRes 422 HQ", VIDEO, None, ".mov",
+                 "Para seguir editando o entregar a posproducción. Pesa mucho.",
+                 codec="prores", hardware="software"),
+    ExportPreset("DNxHR HQ", VIDEO, None, ".mov",
+                 "Intermedio de Avid, ligero de decodificar. Pesa mucho.",
+                 codec="dnxhr", hardware="software"),
+    ExportPreset("GIF animado", VIDEO, 480, ".gif",
+                 "Imagen en movimiento sin sonido, 480 de lado corto a 20 cuadros.",
+                 codec="gif", fps=20.0, hardware="software"),
+    ExportPreset("Solo audio (AAC 320 kbps)", AUDIO, None, ".m4a",
+                 "El sonido mezclado en AAC de alta calidad.", codec="aac", audio_kbps=320),
+    ExportPreset("Solo audio (WAV)", AUDIO, None, ".wav",
+                 "El sonido mezclado sin comprimir, para masterizar.", codec="wav"),
 )
 
 DEFAULT = PRESETS[0]
@@ -70,13 +106,21 @@ def user_presets() -> list[ExportPreset]:
         return []
     salida = []
     nombres_fabrica = {p.name for p in PRESETS}
+    usados = set(nombres_fabrica)
     for fila in filas if isinstance(filas, list) else []:
         try:
             preset = ExportPreset(**{**fila, "user": True})
         except TypeError:
             continue            # un preset de una versión futura con campos raros
-        if preset.name not in nombres_fabrica:
-            salida.append(preset)
+        if preset.name in usados:
+            # Uno propio con nombre de fábrica (de antes de los presets de Media
+            # Encoder) no se pierde ni pisa al de fábrica: pasa a llamarse «… (propio)».
+            nombre = f"{preset.name} (propio)"
+            while nombre in usados:
+                nombre += " (propio)"
+            preset = ExportPreset(**{**asdict(preset), "name": nombre})
+        usados.add(preset.name)
+        salida.append(preset)
     return salida
 
 
@@ -127,6 +171,9 @@ def output_size(preset: ExportPreset, width: int, height: int) -> tuple[int, int
     if preset.kind == AUDIO:
         return 0, 0
 
+    if preset.width and preset.height:
+        return max(2, preset.width - preset.width % 2), max(2, preset.height - preset.height % 2)
+
     if preset.short_side is None or min(width, height) <= 0:
         ancho, alto = width, height
     else:
@@ -134,3 +181,29 @@ def output_size(preset: ExportPreset, width: int, height: int) -> tuple[int, int
         ancho, alto = round(width * factor), round(height * factor)
 
     return max(2, ancho - ancho % 2), max(2, alto - alto % 2)
+
+
+# --- lo que el encoder necesita saber de un preset ------------------------------
+
+def wants_hardware(preset: ExportPreset) -> bool:
+    """¿El preset prefiere la tarjeta de video? (Después se comprueba que sirva.)"""
+    return getattr(preset, "hardware", "auto") in ("auto", "hardware")
+
+
+def encode_args(preset: ExportPreset) -> dict:
+    """Los parámetros de `export_video` que salen del preset. Lo usan la cola y la exportación directa."""
+    codec = getattr(preset, "codec", "h264") or "h264"
+    if preset.kind == AUDIO and codec not in ("aac", "wav"):
+        codec = "aac"           # un preset propio de audio guardado antes de que hubiera códecs
+    return dict(
+        codec=codec,
+        hardware=wants_hardware(preset),
+        bitrate_mbps=getattr(preset, "bitrate_mbps", None),
+        audio_kbps=getattr(preset, "audio_kbps", 192) or 192,
+    )
+
+
+def supports_parallel(preset: ExportPreset) -> bool:
+    """El render por segmentos solo sabe H.264 en MP4 con calidad constante (ver `segments.py`)."""
+    return (preset.kind == VIDEO and preset.codec == "h264" and preset.extension == ".mp4"
+            and not preset.bitrate_mbps)

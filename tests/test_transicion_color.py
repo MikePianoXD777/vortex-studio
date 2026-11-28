@@ -41,7 +41,9 @@ def test_la_cruzada_sigue_igual():
     seq, a, b = dos_clips(CROSS)
     capas = seq.video_stack_at(4.0)
     assert {id(c) for c, _ in capas} == {id(a), id(b)}
-    assert sum(p for _, p in capas) == pytest.approx(1.0)
+    por_clip = {id(c): p for c, p in capas}
+    assert por_clip[id(a)] == pytest.approx(1.0)      # el que sale, entero
+    assert por_clip[id(b)] == pytest.approx(0.5)      # el que entra, con el avance
 
 
 @pytest.mark.parametrize("tipo, esperado", [(DIP_BLACK, 0), (DIP_WHITE, 255)])

@@ -8,6 +8,7 @@ que es justo lo que uno busca cuando mira una onda para cortar.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Iterator
 
@@ -15,7 +16,9 @@ import numpy as np
 
 from vortex_studio.media.waveform import compute as compute_waveform
 from vortex_studio.media.waveform import frame_time, origin as _origin
+from vortex_studio.model.audio_fx import AudioFx
 from vortex_studio.model.keyframes import evaluate_many
+from vortex_studio.model.strips import pan_gains
 from vortex_studio.model.project import KEEP_PITCH, MUTE_AUDIO, SHIFT_PITCH, level_span
 
 try:
@@ -27,6 +30,18 @@ try:
 except ImportError:  # pragma: no cover - depende del entorno
     av = None
     HAS_PYAV = False
+
+_log = logging.getLogger(__name__)
+
+
+def file_signature(path) -> tuple:
+    """(fecha, tamaño) del archivo: para que una caché no sirva datos de otro contenido."""
+    try:
+        st = Path(path).stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (0, 0)
+
 
 SEEK_MARGIN = 0.25        # segundos antes del punto de entrada desde donde se decodifica
 PEAK_RATE = 8000          # frecuencia a la que se mide la onda
@@ -111,12 +126,17 @@ def transition_envelope(clip, tiempos: np.ndarray) -> np.ndarray:
     con la que dos audios cruzados suman la misma energía en todo el tramo.
     """
     nivel = np.ones_like(tiempos, dtype=np.float64)
-    for desde, hasta, sube in getattr(clip, "_xfade", None) or ():
+    for tramo in getattr(clip, "_xfade", None) or ():
+        desde, hasta, sube = tramo[:3]
+        lineal = len(tramo) > 3 and tramo[3]       # ganancia constante: rampa recta
         largo = hasta - desde
         if largo <= 1e-9:
             continue
         avance = np.clip((tiempos - desde) / largo, 0.0, 1.0)
-        curva = np.sin(avance * np.pi / 2) if sube else np.cos(avance * np.pi / 2)
+        if lineal:
+            curva = avance if sube else 1.0 - avance
+        else:
+            curva = np.sin(avance * np.pi / 2) if sube else np.cos(avance * np.pi / 2)
         nivel *= curva
     return nivel
 
@@ -133,11 +153,21 @@ class AudioRenderer:
     """
 
     def __init__(self, clips: list, rate: int = RATE,
-                 layout: str = LAYOUT, fmt: str = FORMAT) -> None:
+                 layout: str = LAYOUT, fmt: str = FORMAT,
+                 strips: dict | None = None, tap=None, measure: bool = False) -> None:
         self.clips = sorted(clips, key=lambda c: c.start)
         self.rate = rate
         self.layout = layout
         self.format = fmt
+        # `strips`: uid del clip -> `Strip` (fader y paneo de su pista). Es el
+        # mismo diccionario que tiene el mezclador, y se consulta cuadro por
+        # cuadro: mover un fader durante el play se oye sin reiniciarlo.
+        self.strips = strips if strips is not None else {}
+        self.tap = tap
+        # Al medir la sonoridad de un clip no se le aplica la meta de Audio
+        # esencial (sería medir lo que se está tratando de calcular).
+        self.measure = measure
+        self._t0 = 0.0
 
     def stream(self, start: float, end: float) -> Iterator:
         """Entrega cuadros de audio que cubren exactamente [start, end)."""
@@ -145,6 +175,7 @@ class AudioRenderer:
             return
 
         cursor = start
+        self._t0 = start
         for clip in self.clips:
             if clip.end <= cursor or clip.start >= end:
                 continue
@@ -160,10 +191,15 @@ class AudioRenderer:
             hasta = min(clip.end, end)
             fuente = self._from_clip(clip, desde, hasta - cursor)
             fx = getattr(clip, "audio_fx", None)
-            if fx is not None and not fx.is_neutral:
-                fuente = self._with_fx(fx, fuente, int(round((hasta - cursor) * self.rate)))
+            esencial = getattr(clip, "essential", None)
+            filtros = (esencial.filters(self._noise_floor(clip) if esencial.denoise > 0.005 else None)
+                       if esencial is not None else [])
+            if filtros or (fx is not None and not fx.is_neutral):
+                fuente = self._with_fx(fx or AudioFx(), fuente,
+                                       int(round((hasta - cursor) * self.rate)), filtros)
             for frame in fuente:
-                yield self._apply_level(frame, clip, cursor)
+                nivel = self._apply_level(frame, clip, cursor)
+                yield self._apply_strip(nivel, clip, cursor)
                 cursor += frame.samples / self.rate
             cursor = hasta
 
@@ -218,6 +254,137 @@ class AudioRenderer:
         salida.sample_rate = self.rate
         salida.pts = None
         return salida
+
+    def _apply_strip(self, frame, clip, cuando: float):
+        """Fader y paneo de la pista del clip, más el volumen de Audio esencial.
+
+        Va después de los fundidos y antes de mezclar los carriles: es el
+        único lugar donde se sabe de qué pista viene cada clip. Ahí mismo se
+        toman los picos del medidor de esa pista (ya con su fader, como en
+        Premiere).
+        """
+        # Las copias de una anidada traen su tira ya combinada (adentro × afuera).
+        franja = getattr(clip, "_strip", None) or self.strips.get(getattr(clip, "uid", None))
+        esencial = getattr(clip, "essential", None)
+        gan = franja.gain if franja is not None else 1.0
+        pan = franja.pan if franja is not None else 0.0
+        extra = franja.extra if franja is not None else ()
+        if esencial is not None:
+            gan *= esencial.gain
+            pan = max(-1.0, min(1.0, pan + esencial.pan_value))
+            if esencial.wants_loudness and not self.measure:
+                gan *= self._loudness_gain(clip, esencial.loudness)
+        medir = self.tap is not None and franja is not None
+        if abs(gan - 1.0) < 1e-6 and abs(pan) < 1e-6 and not extra and not medir:
+            return frame
+
+        crudo = frame.to_ndarray()
+        original = crudo.dtype
+        canales = len(frame.layout.channels)
+        datos = crudo.astype(np.float64)
+        if not frame.format.is_planar:
+            datos = datos.reshape(-1, canales).T
+        entero = np.issubdtype(original, np.integer)
+        if entero:
+            datos = datos / 32768.0
+        cambia = abs(gan - 1.0) >= 1e-6 or abs(pan) >= 1e-6 or bool(extra)
+        if cambia:
+            datos = datos * gan
+            if canales >= 2:
+                for p in (pan, *extra):
+                    if abs(p) >= 1e-6:
+                        izq, der = pan_gains(p)
+                        datos[0] *= izq
+                        datos[1] *= der
+        if medir and franja.key >= 0:
+            primera = int(round((cuando - self._t0) * self.rate))
+            self.tap.record(franja.key, primera, datos)
+        if not cambia:
+            return frame
+        if entero:
+            datos = np.clip(np.rint(datos * 32768.0), -32768, 32767)
+        if not frame.format.is_planar:
+            datos = datos.T.reshape(1, -1)
+        salida = av.AudioFrame.from_ndarray(
+            np.ascontiguousarray(datos.astype(original)),
+            format=frame.format.name, layout=frame.layout.name)
+        salida.sample_rate = self.rate
+        salida.pts = None
+        return salida
+
+    # Sonoridad ya medida de cada clip (Audio esencial → igualar a LUFS).
+    _LOUDNESS: dict = {}
+
+    def _loudness_gain(self, clip, meta: float) -> float:
+        """El factor que lleva el material del clip a `meta` LUFS (una sola medición)."""
+        from vortex_studio.media.loudness import gain_for, integrated
+        import copy
+
+        es = clip.essential
+        llave = (str(clip.source), file_signature(clip.source), clip.in_point, clip.duration,
+                 clip.speed, clip.audio_mode, repr(clip.audio_fx), repr(es.filters(None)),
+                 es.denoise)
+        if llave not in AudioRenderer._LOUDNESS:
+            prueba = copy.copy(clip)
+            prueba.gain, prueba.fade_in, prueba.fade_out = 1.0, 0.0, 0.0
+            prueba.anim = {k: v for k, v in (clip.anim or {}).items() if k != "gain"}
+            prueba._xfade = []
+            try:
+                lufs = integrated(AudioRenderer([prueba], measure=True).stream(clip.start, clip.end))
+            except Exception:
+                _log.debug("no se pudo medir la sonoridad de %s", clip.source, exc_info=True)
+                lufs = float("nan")
+            AudioRenderer._LOUDNESS[llave] = lufs
+            if len(AudioRenderer._LOUDNESS) > 256:
+                AudioRenderer._LOUDNESS.pop(next(iter(AudioRenderer._LOUDNESS)))
+        lufs = AudioRenderer._LOUDNESS[llave]
+        if lufs != lufs:        # NaN: la medición falló, no se toca el volumen
+            return 1.0
+        return gain_for(lufs, meta)
+
+    # Piso de ruido (dBFS) ya medido de cada clip, para «Reducir ruido».
+    _NOISE: dict = {}
+
+    def _noise_floor(self, clip) -> float:
+        """El ruido de fondo del clip: el nivel de sus momentos más callados.
+
+        Se mide en ventanas de 50 ms y se toma el percentil 10, que cae en las
+        pausas entre palabras (o en el cuarto vacío antes de empezar a hablar).
+        Es una sola pasada por el clip, que se recuerda.
+        """
+        from vortex_studio.model.audio_essential import EssentialSound
+        import copy
+
+        llave = (str(clip.source), file_signature(clip.source), clip.in_point, clip.duration,
+                 clip.speed, clip.audio_mode, repr(clip.audio_fx))
+        if llave not in AudioRenderer._NOISE:
+            prueba = copy.copy(clip)
+            prueba.gain, prueba.fade_in, prueba.fade_out = 1.0, 0.0, 0.0
+            prueba.anim = {k: v for k, v in (clip.anim or {}).items() if k != "gain"}
+            prueba._xfade = []
+            prueba.essential = EssentialSound()
+            partes = []
+            try:
+                for frame in AudioRenderer([prueba], measure=True).stream(clip.start, clip.end):
+                    partes.append(frame.to_ndarray().astype(np.float64).mean(axis=0)
+                                  if frame.format.is_planar else
+                                  frame.to_ndarray().astype(np.float64).reshape(-1))
+                x = np.concatenate(partes) if partes else np.zeros(0)
+                ventana = int(0.05 * self.rate)
+                n = len(x) // ventana
+                if n < 2:
+                    piso = -60.0
+                else:
+                    rms = np.sqrt(np.mean(x[:n * ventana].reshape(n, ventana) ** 2, axis=1))
+                    p10 = float(np.percentile(rms, 10))
+                    piso = 20 * np.log10(max(p10, 1e-6))
+            except Exception:
+                _log.debug("no se pudo medir el ruido de %s", clip.source, exc_info=True)
+                piso = -45.0
+            AudioRenderer._NOISE[llave] = float(piso)
+            if len(AudioRenderer._NOISE) > 256:
+                AudioRenderer._NOISE.pop(next(iter(AudioRenderer._NOISE)))
+        return AudioRenderer._NOISE[llave]
 
     def _silence(self, seconds: float) -> Iterator:
         yield from silence(seconds, self.rate, self.layout, self.format)
@@ -348,7 +515,7 @@ class AudioRenderer:
             faltan -= trozo.samples
             yield trozo
 
-    def _with_fx(self, fx, frames, total: int) -> Iterator:
+    def _with_fx(self, fx, frames, total: int, extra=()) -> Iterator:
         """Pasa el audio del clip por su ecualizador y su compresor.
 
         Los filtros biquad del ecualizador no retrasan nada y `acompressor`
@@ -360,6 +527,10 @@ class AudioRenderer:
         entrada = graph.add("abuffer", f"sample_rate={self.rate}:sample_fmt={self.format}"
                                        f":channel_layout={self.layout}:time_base=1/{self.rate}")
         cadena = []
+        # Primero lo de Audio esencial (limpiar y realzar la voz) y después
+        # el ecualizador y el compresor que el usuario ajustó a mano.
+        for nombre, args in extra:
+            cadena.append(graph.add(nombre, args))
         if not fx.eq_is_flat:
             from vortex_studio.model.audio_fx import HIGH_HZ, LOW_HZ, MID_HZ
             cadena += [

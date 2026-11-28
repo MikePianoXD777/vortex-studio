@@ -12,6 +12,117 @@ in a `.vortex` file opens in every `1.x`.
 
 Nothing yet.
 
+## [2.1.0] — 2026-11-27
+
+**Made Premiere Pro.** If you come from Premiere, open Vortex Studio and edit
+by muscle memory: the same keys, the same tools and the same panels. Your
+`.vortex` projects open the same and the old shortcuts are one click away.
+
+### Editing
+
+- **Premiere's tools:** ripple (`B`), rolling (`N`), rate stretch (`R`),
+  slide (`U`), track select forward (`A`), hand (`H`) and zoom (`Z`), plus
+  selection, razor and slip.
+- **Premiere trims:** `Q` and `W` ripple trim to the playhead, `E` extends the
+  edit, lift (`;`) and extract (`'`) remove what's between the marks, with or
+  without a gap. Track targets and sync lock are respected, and linked clips
+  are edited together.
+- **Source monitor:** double-click a media item to open it with its own marks;
+  `,` inserts and `.` overwrites into the sequence. `F` finds the matching
+  frame and `Shift+R` does the reverse.
+- **J/K/L with sound:** each `J` or `L` goes faster (1×, 2×, 4×), `Shift`
+  makes it slow motion, and the audio plays at that speed, backwards too.
+- **Tracks like Premiere's:** add, delete and rename tracks, change their
+  height (`Ctrl+=`/`Ctrl+-` for video, `Alt++`/`Alt+-` for audio), minimize
+  or expand them all, and see thumbnails on clips. Right-click a gap →
+  Ripple delete closes it.
+- **Playback resolution** for the monitor (Full, 1/2, 1/4, 1/8): it renders
+  smaller while playing so it stays smooth, and shows the full frame when
+  paused. Export is always at full resolution.
+- **Paste insert** (`Ctrl+Shift+V`) makes room instead of overwriting.
+- **Premiere's shortcuts by default.** Where Premiere uses `Ctrl+Alt` or
+  `Alt+Shift`, which many keyboards never deliver, the closest key is used.
+  The shortcuts dialog has
+  **Layout → Vortex classic** to go back to the old ones.
+
+### Design: motion graphics like After Effects
+
+- **Design mode** (Design menu → Open Design): compositions made of Vortex
+  Photo layers —text, shapes, photos— animated on a layer timeline with
+  stopwatch, keyframes and a curve editor. Layer parenting, anchor point and
+  subpixel motion.
+- **One-click animations** for in and out, staggered by letter, word or line,
+  a number counter and a text animator. "Convert to keyframes" makes them
+  editable by hand.
+- **15 built-in templates** (titles, lower thirds, captions…) and "My
+  templates" to save your own.
+- **Essential Graphics** in the video editor: the composition is a timeline
+  clip, its text, colors, font and size are edited from the panel without leaving the
+  edit, and double-click opens it in Design. Changes show up in the
+  sequence right away.
+- Large photos are stored downscaled inside the project: a `.vortex` with a
+  3000×2000 photo went from 33 MB to 2 MB.
+
+### Workspaces and project
+
+- **Workspaces like Premiere's:** Editing, Color, Audio, Effects, Graphics
+  and Assembly, with `Alt+1` to `6` or from the top bar. Arrange the
+  panels your way and save them to the workspace, or as a new one; "Restore
+  the defaults" brings them back as they came.
+- **Folders in the Project panel** (`Ctrl+B`), with instant search and
+  "Move to". Smooth even with hundreds of media, and undo goes one step at a
+  time.
+
+### Effects and color
+
+- **Effect Controls** like Premiere's: every property with its stopwatch and
+  a mini keyframe timeline next to it.
+- **Volume and opacity bands** on timeline clips: drag them to change the
+  level, and `Ctrl`+click adds or removes a keyframe.
+- **Freeform masks with the pen** (`P`): bezier paths on the monitor, with
+  feather, expansion, invert, several masks with a mode, and animated paths.
+- **Lumetri Color:** basic correction, creative, point curves, color wheels,
+  secondary HSL, eyedropper and Auto.
+- **Transition library:** push, slide, wipe, iris, zoom, blur, spin, clock,
+  film and flash, in the Effects panel. There's a default transition for
+  video and one for audio (`Ctrl+D`, `Ctrl+Shift+D`, `Shift+D`).
+
+### Audio
+
+- **Track mixer** with pan, level and Master.
+- **Audio gain** (`G`) and **Essential Sound**: dialogue, music, effects and
+  ambience with ready-made settings.
+
+### Text
+
+- **Local speech to text** (no internet): the Text panel transcribes, lets you
+  edit the video by deleting words, and creates subtitles.
+
+### Export
+
+- **Export like Media Encoder** (`Ctrl+M`): Premiere's presets, NVIDIA
+  hardware encoding (NVENC) with a software fallback, and two-pass GIF with
+  better color.
+
+### Fixes
+
+- Cross dissolves no longer dim halfway through.
+- Transitions use the file's extra footage in the overlap and have a
+  minimum and maximum duration.
+- The audio meter follows playback at any speed.
+- **The window fits a 1920 screen** in every workspace: the inspector no
+  longer spills over and the Export button no longer disappears. With little
+  room, the timeline and playback bars become compact.
+- The status bar says which tool is active.
+- "Import a video to start" only shows on an empty project; a gap in the
+  sequence shows black.
+- Undoing Lift or Extract brings back the in and out marks.
+- Design's "Add to sequence" no longer overwrites the previous graphic: it
+  uses a free track or creates one.
+- The Design window closes with `Esc` or `Ctrl+W`.
+- Import (`Ctrl+I`) lets you pick several files, and Qt's dialogs are in
+  Spanish when the system is.
+
 ## [2.0.0] — 2026-11-08
 
 **Vortex Photo: you can now edit photos too.** The **Photos** card on the start

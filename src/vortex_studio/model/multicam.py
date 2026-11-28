@@ -122,6 +122,7 @@ def angle_view(sequence: Sequence, index: int) -> Sequence:
     elegido = videos[max(0, min(len(videos) - 1, index))] if videos else None
     vista.tracks = [Track(t.name, kind=t.kind, clips=t.clips,
                           enabled=(t is elegido) if t.kind == "video" else t.enabled,
-                          locked=t.locked, muted=t.muted, solo=t.solo, role=t.role)
+                          locked=t.locked, muted=t.muted, solo=t.solo, role=t.role,
+                          volume_db=t.volume_db, pan=t.pan)
                     for t in sequence.tracks]
     return vista

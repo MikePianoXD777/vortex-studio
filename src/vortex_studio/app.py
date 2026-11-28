@@ -70,6 +70,14 @@ def smoke_test(app: QApplication) -> int:
         fotos.session.dirty = False
         fotos.close()
         app.processEvents()
+
+        # Y el modo Diseño (gráficos animados), con su lienzo y su línea de tiempo.
+        from vortex_studio.ui.design.window import DesignWindow
+
+        diseno = DesignWindow()
+        app.processEvents()
+        diseno.close()
+        app.processEvents()
     except Exception:
         destino = os.environ.get("VORTEX_SMOKE_LOG")
         if destino:
@@ -150,6 +158,24 @@ def _show_crash(error: BaseException, ruta: Path | None) -> None:
         pass
 
 
+def instalar_traduccion_qt(app) -> bool:
+    """Con el sistema en español, los diálogos de Qt (abrir archivo…) salen en español.
+
+    Si el sistema no está en español o no existe `qtbase_es`, no pasa nada.
+    """
+    from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+
+    if QLocale.system().language() != QLocale.Spanish:
+        return False
+    ruta = QLibraryInfo.path(QLibraryInfo.TranslationsPath)
+    traductor = QTranslator(app)
+    if not traductor.load("qtbase_es", ruta):
+        return False
+    app.installTranslator(traductor)
+    app._traductor_qt = traductor
+    return True
+
+
 def _main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
     humo = SMOKE_FLAG in argv
@@ -165,6 +191,7 @@ def _main(argv: list[str] | None = None) -> int:
     app.setDesktopFileName("vortex-studio")
     app.setWindowIcon(app_icon())
     app.setStyle("Fusion")
+    instalar_traduccion_qt(app)
     app.setPalette(_dark_palette())
 
     if humo:
@@ -184,7 +211,7 @@ def _main(argv: list[str] | None = None) -> int:
     from vortex_studio.media import HAS_PYAV
 
     splash.status("Preparando interfaz…" if HAS_PYAV else "Sin códecs — continuando…")
-    from vortex_studio.ui.launcher import FOTOS, VIDEO, Launcher
+    from vortex_studio.ui.launcher import DISENO, FOTOS, VIDEO, Launcher
 
     if VIDEO_FLAG in argv:
         eleccion = VIDEO
@@ -202,7 +229,7 @@ def _main(argv: list[str] | None = None) -> int:
         launcher.show()
         splash.finish(launcher)
 
-        if launcher.exec() != Launcher.Accepted or launcher.choice not in (VIDEO, FOTOS):
+        if launcher.exec() != Launcher.Accepted or launcher.choice not in (VIDEO, FOTOS, DISENO):
             return 0
         eleccion = launcher.choice
 
@@ -223,6 +250,11 @@ def _main(argv: list[str] | None = None) -> int:
     if VIDEO_FLAG in argv:
         splash.finish(window)
     window.offer_recovery()     # si la vez pasada se cerró de golpe
+
+    if eleccion == DISENO:
+        # Diseño trabaja sobre el proyecto de video (ahí se guardan las
+        # composiciones y ahí se usan): se abre su ventana encima del editor.
+        window.design.open_design()
 
     # Para que Claude pueda editar aquí con el MCP (`vortex-studio --mcp`).
     from vortex_studio.control.server import attach

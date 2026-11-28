@@ -61,10 +61,13 @@ class FrameJob:
     nested: object = field(default=None, compare=False, hash=False)
     # Cuadros intermedios en cámara lenta: vacío es el cuadro más cercano.
     sampling: str = ""
+    # Divisor de la resolución de reproducción (1, 2, 4, 8). Entra en la clave
+    # del búfer: un cuadro a 1/4 nunca se sirve cuando se pidió completo.
+    scale: int = 1
 
     @classmethod
     def make(cls, key: int, path, time: float, adjust=None, chroma=None,
-             nested=None, sampling=None) -> "FrameJob":
+             nested=None, sampling=None, scale: int = 1) -> "FrameJob":
         from vortex_studio.model.project import SAMPLE_NEAREST
 
         copia = adjust.copy() if adjust is not None else None
@@ -74,11 +77,11 @@ class FrameJob:
                  + ((llave.signature,) if llave is not None else ())
                  + ((("muestreo", muestreo),) if muestreo else ()))
         return cls(key, Path(path), round(float(time), 4), copia, firma, llave, nested,
-                   muestreo)
+                   muestreo, max(1, int(scale)))
 
     @property
     def cache_key(self) -> tuple:
-        return (self.key, str(self.path), self.time, self.signature)
+        return (self.key, str(self.path), self.time, self.signature, self.scale)
 
 
 class FrameServer:
@@ -229,6 +232,8 @@ class FrameServer:
                 frame = None
                 try:
                     fuente = None if job.nested is not None else self._pool.get(job.key, job.path)
+                    if fuente is not None and getattr(fuente, "scale", 1) != job.scale:
+                        fuente.scale = job.scale
                     # La llave solo se pasa si hay: así cualquier fuente con la
                     # firma de siempre —incluidas las falsas de las pruebas—
                     # sigue sirviendo.
