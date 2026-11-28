@@ -12,6 +12,13 @@ in a `.vortex` file opens in every `1.x`.
 
 Nothing yet.
 
+## [2.1.1] — 2026-11-27
+
+Same as 2.1.0, now with its downloads. 2.1.0 was published without
+executables: a performance test failed on GitHub's servers (35 ms against a
+30 ms limit) and stopped the build. That test now has headroom there. If
+you're downloading, use this one.
+
 ## [2.1.0] — 2026-11-27
 
 **Made Premiere Pro.** If you come from Premiere, open Vortex Studio and edit

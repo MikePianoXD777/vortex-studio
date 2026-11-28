@@ -12,6 +12,13 @@ compatibilidad: lo que guardes en un `.vortex` abre en todas las `1.x`.
 
 Nada todavía.
 
+## [2.1.1] — 2026-11-27
+
+Igual que la 2.1.0, ahora con sus descargas. La 2.1.0 se publicó sin
+ejecutables: una prueba de rendimiento fallaba en los servidores de GitHub
+(35 ms contra un tope de 30) y frenaba la compilación. Esa prueba ahora
+lleva margen ahí. Si vas a descargar, usa esta.
+
 ## [2.1.0] — 2026-11-27
 
 **Hecho Premiere Pro.** Si vienes de Premiere, abres Vortex Studio y editas con
