@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import math
 import os
 import uuid
@@ -544,7 +545,25 @@ def project_from_dict(data: dict, base: Path | None = None) -> Project:
         from vortex_studio.design.io import unpack
 
         project.comps = unpack(data["diseno"])
+    _check_comp_clips(project)
     return project
+
+
+def _check_comp_clips(project: Project) -> list[CompClip]:
+    """Los clips de gráfico cuya composición no vino en el proyecto.
+
+    No se quitan: conservan su lugar y su duración en el timeline, y al
+    pintarse dicen «Composición no encontrada» (ver `ui/renderer.py`). Se
+    apunta en el registro para que se sepa por qué.
+    """
+    conocidas = {c.id for c in project.comps}
+    huerfanos = [c for s in project.sequences for t in s.tracks for c in t.clips
+                 if isinstance(c, CompClip) and c.comp_id not in conocidas]
+    for clip in huerfanos:
+        logging.getLogger(__name__).warning(
+            "El gráfico «%s» apunta a una composición que no está en el proyecto (%s)",
+            clip.comp_name or "sin nombre", clip.comp_id or "sin id")
+    return huerfanos
 
 
 def save_project(project: Project, path: str | Path) -> Path:

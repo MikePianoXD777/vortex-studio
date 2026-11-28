@@ -25,8 +25,9 @@ anclaje**, que se mide en píxeles de la capa desde el centro de la caja
 from __future__ import annotations
 
 import copy
+import math
 import uuid
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 
 from vortex_studio.model import keyframes as kf
 from vortex_studio.photo.document import (
@@ -594,13 +595,6 @@ def format_counter(c: Counter, value: float | None = None) -> str:
 
 # --- a diccionario y de vuelta ---------------------------------------------------
 
-def _from(cls, data):
-    if not isinstance(data, dict):
-        return cls()
-    nombres = {f.name for f in fields(cls)}
-    return cls(**{k: v for k, v in data.items() if k in nombres})
-
-
 _PLANOS = ("inp", "out", "offset", "scale", "anchor_x", "anchor_y", "blur", "reveal", "parent",
            "motion_blur", "anim_in", "anim_in_time", "anim_out", "anim_out_time", "anim_unit",
            "label", "solo", "hug", "hug_pad", "hug_side")
@@ -615,31 +609,100 @@ def clayer_to_dict(cl: CompLayer) -> dict:
     return d
 
 
+def _num(v, omision, lo, hi):
+    """Un número finito dentro de su rango, o el de omisión. NaN e infinito
+    entran por un JSON editado a mano o dañado, y un NaN en un tiempo hace que
+    toda comparación dé falso: la capa ni se pinta ni se puede arreglar."""
+    if isinstance(v, bool):
+        return omision
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return omision
+    if not math.isfinite(v):
+        return omision
+    return min(hi, max(lo, v))
+
+
+# Campo plano → (mínimo, máximo). Lo que no es número va por su tipo.
+_RANGOS = {
+    "inp": (-36000.0, 36000.0), "out": (-36000.0, 36000.0), "offset": (-36000.0, 36000.0),
+    "scale": (0.0, 100000.0), "anchor_x": (-1e6, 1e6), "anchor_y": (-1e6, 1e6),
+    "blur": (0.0, 2000.0), "reveal": (0.0, 100.0), "anim_in_time": (0.01, 600.0),
+    "anim_out_time": (0.01, 600.0), "hug_pad": (-10000.0, 10000.0),
+}
+_RANGOS_ANIMADOR = {"dx": (-1e5, 1e5), "dy": (-1e5, 1e5), "scale": (0.0, 10000.0),
+                    "rotation": (-36000.0, 36000.0), "opacity": (0.0, 100.0),
+                    "blur": (0.0, 2000.0), "overlap": (0.0, 100.0), "progress": (0.0, 100.0)}
+_RANGOS_CONTADOR = {"value": (-1e15, 1e15), "decimals": (0, 6)}
+
+
+def _clean_fields(obj, data, rangos: dict) -> None:
+    """Copia a `obj` lo que venga bien en `data`: cada campo con el tipo que
+    ya tiene, los números finitos y en rango."""
+    if not isinstance(data, dict):
+        return
+    for k, v in data.items():
+        if not hasattr(obj, k):
+            continue
+        actual = getattr(obj, k)
+        if isinstance(actual, bool):
+            if isinstance(v, (bool, int)):
+                setattr(obj, k, bool(v))
+        elif isinstance(actual, (int, float)):
+            lo, hi = rangos.get(k, (-1e9, 1e9))
+            limpio = _num(v, actual, lo, hi)
+            setattr(obj, k, int(round(limpio)) if isinstance(actual, int) else limpio)
+        elif isinstance(actual, str):
+            if isinstance(v, str):
+                setattr(obj, k, v)
+
+
 def clayer_from_dict(data: dict) -> CompLayer:
     data = data if isinstance(data, dict) else {}
-    cl = CompLayer(layer=layer_from_dict(data.get("layer") or {}))
-    for k in _PLANOS:
-        if k in data:
-            actual = getattr(cl, k)
-            try:
-                setattr(cl, k, type(actual)(data[k]))
-            except (TypeError, ValueError):
-                pass
-    cl.animator = _from(TextAnimator, data.get("animator"))
-    cl.counter = _from(Counter, data.get("counter"))
+    from vortex_studio.design.presets import PRESETS      # aquí: presets importa este módulo
+
+    crudo_capa = data.get("layer")
+    cl = CompLayer(layer=layer_from_dict(crudo_capa if isinstance(crudo_capa, dict) else {}))
+    _sane_layer(cl.layer)
+    _clean_fields(cl, {k: data[k] for k in _PLANOS if k in data}, _RANGOS)
+    if cl.anim_in not in PRESETS:
+        cl.anim_in = ""
+    if cl.anim_out not in PRESETS or not PRESETS[cl.anim_out].out:
+        cl.anim_out = ""
+    _clean_fields(cl.animator, data.get("animator"), _RANGOS_ANIMADOR)
+    _clean_fields(cl.counter, data.get("counter"), _RANGOS_CONTADOR)
     if cl.animator.unit not in UNITS:
         cl.animator.unit = "char"
     if cl.anim_unit not in UNITS:
         cl.anim_unit = ""
+    if cl.hug_side not in ("", "left", "right"):
+        cl.hug_side = ""
     crudo = data.get("anim")
     if isinstance(crudo, dict):
         for ruta, puntos in crudo.items():
-            limpios = kf.clean(puntos)
+            limpios = kf.clean(puntos)      # ya descarta NaN, infinito y basura
             if limpios and ruta in ACCESS:
                 cl.anim[ruta] = limpios
-    if cl.out <= cl.inp:
+    # Escrita al revés para que también atrape lo que no se puede comparar.
+    if not (cl.out > cl.inp):
         cl.out = cl.inp + 1.0 / 30.0
     return cl
+
+
+def _sane_layer(capa: Layer) -> None:
+    """La capa de Photo la carga Photo; aquí solo se asegura que su caja y sus
+    números básicos sean finitos: con un NaN ahí, la matriz entera es NaN."""
+    t = capa.transform
+    t.cx, t.cy = _num(t.cx, 0.0, -1e6, 1e6), _num(t.cy, 0.0, -1e6, 1e6)
+    t.width, t.height = _num(t.width, 100.0, 1e-3, 1e6), _num(t.height, 100.0, 1e-3, 1e6)
+    t.rotation = _num(t.rotation, 0.0, -1e6, 1e6)
+    capa.opacity = _num(capa.opacity, 1.0, 0.0, 1.0)
+    capa.font_size = _num(capa.font_size, 48.0, 1.0, 5000.0)
+    capa.letter_spacing = _num(capa.letter_spacing, 0.0, -1000.0, 1000.0)
+    capa.line_height = _num(capa.line_height, 1.2, 0.1, 10.0)
+    capa.corner_radius = _num(capa.corner_radius, 0.0, 0.0, 1e5)
+    capa.stroke_width = _num(capa.stroke_width, 0.0, 0.0, 1e4)
 
 
 def comp_to_dict(comp: Composition) -> dict:
@@ -654,16 +717,6 @@ def comp_to_dict(comp: Composition) -> dict:
     }
 
 
-def _num(v, omision, lo, hi):
-    try:
-        v = float(v)
-    except (TypeError, ValueError):
-        return omision
-    if v != v or v in (float("inf"), float("-inf")):
-        return omision
-    return min(hi, max(lo, v))
-
-
 def comp_from_dict(data: dict) -> Composition:
     data = data if isinstance(data, dict) else {}
     comp = Composition(
@@ -674,7 +727,7 @@ def comp_from_dict(data: dict) -> Composition:
         fps=_num(data.get("fps"), 30.0, 1.0, 240.0),
         duration=_num(data.get("duration"), 5.0, 1.0 / 30.0, 3600.0),
         background=data.get("background") if isinstance(data.get("background"), str) else None,
-        motion_blur=bool(data.get("motion_blur", False)),
+        motion_blur=data.get("motion_blur") is True,
         shutter=_num(data.get("shutter"), 180.0, 1.0, 720.0),
         category=str(data.get("category") or ""),
         note=str(data.get("note") or ""),

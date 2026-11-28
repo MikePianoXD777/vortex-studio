@@ -109,9 +109,14 @@ def freeze() -> dict:
         return dict(_comps)
 
 
-def pin(frozen: dict | None) -> None:
-    """Fija (o suelta, con None) las composiciones que ve este hilo."""
+def pin(frozen: dict | None, cache_bytes: int | None = None) -> None:
+    """Fija (o suelta, con None) las composiciones que ve este hilo.
+
+    `cache_bytes` le pone tope a la caché del compositor de este hilo: una
+    exportación por segmentos abre varios hilos a la vez, y con la caché
+    completa en cada uno (288 MB) seis hilos se comerían la memoria."""
     _local.pinned = frozen
+    _local.budget = cache_bytes
     _local.renderer = None
 
 
@@ -154,14 +159,25 @@ def resolved(comp_id: str, overrides: dict | None = None) -> Composition | None:
     return lista
 
 
+CACHE_BYTES = 160 * 1024 * 1024         # contenido de capas, por hilo
+FRAME_BYTES = 128 * 1024 * 1024         # cuadros enteros, por hilo
+SEGMENT_CACHE_BYTES = 64 * 1024 * 1024  # todo junto, en un hilo de segmento
+
+
 def renderer():
     """El compositor de este hilo."""
     r = getattr(_local, "renderer", None)
     if r is None:
         from vortex_studio.design.render import CompRenderer
 
-        r = _local.renderer = CompRenderer(STORE, max_cache_bytes=160 * 1024 * 1024,
-                                           max_frame_bytes=128 * 1024 * 1024)
+        tope = getattr(_local, "budget", None)
+        if tope:
+            # El compositor le da además la mitad de `capas` al motor de Photo:
+            # 50 % + 25 % + 25 % de cuadros = el tope completo, no más.
+            capas, cuadros = int(tope * 0.5), int(tope * 0.25)
+        else:
+            capas, cuadros = CACHE_BYTES, FRAME_BYTES
+        r = _local.renderer = CompRenderer(STORE, max_cache_bytes=capas, max_frame_bytes=cuadros)
     return r
 
 

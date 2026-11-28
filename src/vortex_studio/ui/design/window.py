@@ -71,6 +71,7 @@ class DesignWindow(QMainWindow):
     add_requested = Signal(object)       # «Agregar a la secuencia»: la composición
     comp_changed = Signal(str)           # el id de la composición que cambió
     comps_changed = Signal()             # se creó, borró o renombró alguna
+    comp_deleted = Signal(object)        # la composición que se acaba de borrar
     save_requested = Signal()
 
     def __init__(self, project=None, parent=None) -> None:
@@ -452,11 +453,14 @@ class DesignWindow(QMainWindow):
     def delete_comp(self) -> None:
         comp = self.session.comp
         if self.in_use(comp.id):
+            # Borrarla dejaría clips apuntando a nada. Se quitan primero en el editor
+            # (eso sí se puede deshacer) y luego se borra aquí.
             self.say("Esa composición está en la secuencia: quita primero sus clips.")
             return
         self.project.comps.remove(comp)
         self.histories.pop(comp.id, None)
         link.forget(comp.id)
+        self.comp_deleted.emit(comp)        # el editor la guarda por si se deshace
         if self.project.comps:
             self.open_comp(self.project.comps[-1])
         else:

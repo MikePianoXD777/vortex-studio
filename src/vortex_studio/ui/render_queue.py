@@ -260,6 +260,11 @@ class RenderQueue(QObject):
             from vortex_studio.media.segments import render_segments
 
             def armador():
+                # Lo llama cada hilo de segmento al arrancar: ahí se fijan las
+                # composiciones como estaban al encolar (si no, ese hilo pintaría
+                # la versión viva y medio archivo saldría distinto), con la caché
+                # acotada porque son varios hilos a la vez.
+                link.pin(getattr(job, "design", None), link.SEGMENT_CACHE_BYTES)
                 # Cada segmento con su propia copia de todo: nada se comparte entre hilos.
                 propias = {i: sequence_from_dict(d) for i, d in job.nested.items()}
                 return SequenceRenderer(sequence_from_dict(job.sequence), dict(job.media),

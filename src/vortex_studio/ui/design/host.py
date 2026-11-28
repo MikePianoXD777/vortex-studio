@@ -39,6 +39,7 @@ class DesignBridge(QObject):
         self.design = None                  # la ventana de Diseño, cuando se abre
         self._project = None
         self._pending_live = False
+        self._trash: dict[str, Composition] = {}     # composiciones borradas, por si se deshace
         self._suspended: list[QAction] = []
 
         self.panel = EssentialGraphics()
@@ -79,11 +80,20 @@ class DesignBridge(QObject):
     # --- el proyecto ------------------------------------------------------------
 
     def project_changed(self) -> None:
-        """Lo llama el editor cada vez que pone una secuencia: si el proyecto
-        es otro, sus composiciones son las que valen."""
+        """Lo llama el editor cada vez que pone una secuencia en circulación:
+        al abrir otro proyecto, al cambiar de secuencia y al deshacer o rehacer."""
         proyecto = self.w.project
         if proyecto is self._project:
+            self._sequence_restored()
             return
+        # Otro proyecto: las composiciones del anterior ya no pintan nada, y si
+        # se quedaran publicadas sus imágenes nunca se soltarían de la memoria.
+        nuevas = {c.id for c in proyecto.comps}
+        viejas = {c.id for c in self._project.comps} if self._project is not None else set()
+        for ident in (viejas | set(self._trash)) - nuevas:
+            link.forget(ident)
+        self._trash.clear()
+        self._pending_live = False
         self._project = proyecto
         for comp in proyecto.comps:
             link.publish(comp)
@@ -91,6 +101,51 @@ class DesignBridge(QObject):
             self.design.set_project(proyecto)
         self.refresh_panel()
         self.panel.set_clip(None)
+
+    def _sequence_restored(self) -> None:
+        """Deshacer y rehacer cambian los clips por **otros objetos** (el
+        historial guarda copias). El panel tiene que soltar el viejo y tomar el
+        que ahora está en la secuencia —se reconoce por su `uid`—; si no, lo que
+        se edite después caería en un clip que ya no existe."""
+        self._pending_live = False
+        self._restore_deleted_comps()
+        viejo = self.panel.clip
+        if viejo is None:
+            return
+        nuevo = next((c for t in self.w.sequence.tracks for c in t.clips
+                      if isinstance(c, CompClip) and c.uid == viejo.uid), None)
+        if nuevo is viejo:
+            return
+        if nuevo is None:
+            self.panel.set_clip(None)
+        else:
+            # Sigue seleccionado, como antes de deshacer (esto avisa al panel).
+            self.w.timeline.select(nuevo)
+            if self.panel.clip is not nuevo:
+                self.panel.set_clip(nuevo)
+
+    def comp_deleted(self, comp: Composition) -> None:
+        """Una composición borrada en Diseño se guarda aparte: si Ctrl+Z en el
+        editor trae de vuelta un clip que la usaba, vuelve con él."""
+        self._trash[comp.id] = comp
+        self.w._dirty = True
+        self.w._update_title()
+
+    def _restore_deleted_comps(self) -> None:
+        if not self._trash:
+            return
+        proyecto = self.w.project
+        presentes = {c.id for c in proyecto.comps}
+        usadas = {c.comp_id for s in proyecto.sequences for t in s.tracks for c in t.clips
+                  if isinstance(c, CompClip)}
+        vueltas = [self._trash.pop(i) for i in list(self._trash) if i in usadas and i not in presentes]
+        for comp in vueltas:
+            proyecto.comps.append(comp)
+            link.publish(comp)
+        if vueltas:
+            self.refresh_panel()
+            if self.design is not None:
+                self.design._fill_comps()
 
     def refresh_panel(self) -> None:
         self.panel.set_comps(self.w.project.comps)
@@ -114,6 +169,7 @@ class DesignBridge(QObject):
             d.add_requested.connect(lambda comp: self.insert_comp(comp))
             d.comp_changed.connect(self.comp_changed)
             d.comps_changed.connect(self._comps_changed)
+            d.comp_deleted.connect(self.comp_deleted)
             d.save_requested.connect(self.w.save)
             d.installEventFilter(self)
             new = new and not vacio
@@ -243,13 +299,21 @@ class DesignBridge(QObject):
         return True
 
     def selection_changed(self, item=None) -> None:
+        """La selección del timeline cambió: «Editar» muestra ese gráfico."""
         clip = self.w.timeline.selected
         clip = clip if isinstance(clip, CompClip) else None
         if clip is not self.panel.clip:
-            self._pending_live = False
+            self.flush_pending()
             self.panel.set_clip(clip)
             if clip is not None and self.panel.isVisible():
                 self.panel.show_tab("editar")
+
+    def flush_pending(self) -> None:
+        """Lo escrito a medias entra al historial antes de pasar a otra cosa
+        (si no, quedaba cambiado pero sin paso que deshacer)."""
+        if self._pending_live:
+            self._pending_live = False
+            self.w._flush()
 
     # --- cambios por clip (Gráficos esenciales › Editar) -----------------------------------
 
@@ -261,24 +325,34 @@ class DesignBridge(QObject):
         cl = base.layer(layer_id) if base is not None else None
         de_fabrica = getattr(cl.layer, campo, None) if cl is not None else None
         igual = actuales.get(campo, de_fabrica) == valor
-        if igual and not (commit and self._pending_live):
+        w = self.w
+        etiqueta = "Gráfico: " + LABELS.get(campo, campo)
+        # ¿Hay algo escrito a medias que el historial todavía no tiene?
+        pendiente = self._pending_live and w._pending is not None
+        if igual and not (commit and pendiente):
+            if commit:
+                self._pending_live = False
             return False
         if not igual:
             clip.overrides = {**clip.overrides, layer_id: {**actuales, campo: valor}}
-        w = self.w
         if commit:
             self._pending_live = False
-            w._commit("Gráfico: " + LABELS.get(campo, campo))
+            w._commit(etiqueta)
         else:
-            # A media escritura: se ve, pero al historial entra hasta terminar.
+            # A media escritura: se ve ya, pero al historial entra una sola vez,
+            # al terminar. Queda como «pendiente» del editor para que Ctrl+Z,
+            # guardar o cambiar de selección lo registren antes de seguir.
             self._pending_live = True
+            w._pending = etiqueta
             w._edit_serial += 1
+            w._dirty = True
             w._refresh()
         return True
 
     def reset_overrides(self, clip) -> bool:
         if not isinstance(clip, CompClip) or not clip.overrides:
             return False
+        self.flush_pending()
         clip.overrides = {}
         self.w._commit("Restablecer gráfico")
         self.panel.set_clip(clip)

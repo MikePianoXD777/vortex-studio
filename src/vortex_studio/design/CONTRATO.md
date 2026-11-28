@@ -100,7 +100,14 @@ por `session.change(etiqueta, fn)`, que vuelve a aplanar.
 ## Guardado
 
 Dentro del `.vortex`, en la llave `"diseno"`: `{"comps": […], "recursos": {…}}`
-(las imágenes van comprimidas dentro). El número de formato **no subió**: un
+(las imágenes van comprimidas dentro: PNG, o WebP/JPG de calidad 95 si es una
+foto opaca de más de 1 MP; al guardar se reducen las que pasan del doble del lado
+mayor de la composición o de 4096 px, con id nuevo y sin tocar la sesión abierta;
+ver `io.py`). Al cargar, los números pasan por `_num` (nada de NaN ni infinito) y
+un clip cuya composición no está se conserva y pinta «Composición no
+encontrada». Una composición en uso no se puede borrar; la que se borra queda en
+la papelera del puente (`DesignBridge._trash`) y vuelve si al deshacer reaparece
+un clip que la usa. El número de formato **no subió**: un
 proyecto viejo abre sin composiciones, y una versión vieja del programa abre un
 proyecto nuevo ignorando la llave. Las plantillas propias son archivos
 `.vdiseno` en `<configuración>/plantillas-diseno`.

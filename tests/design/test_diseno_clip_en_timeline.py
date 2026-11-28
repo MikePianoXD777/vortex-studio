@@ -257,12 +257,15 @@ def test_guardar_y_abrir_conserva_el_grafico(tmp_path, ventana):
     assert np.array_equal(cuadro(ventana, 1.0), antes)
 
 
-def test_el_grafico_sin_composicion_no_tumba_el_cuadro(con_grafico):
+def test_el_grafico_sin_composicion_avisa_en_vez_de_desaparecer(con_grafico):
     ventana, comp, clip = con_grafico
     ventana.project.comps.clear()
     link.forget(comp.id)
     img = cuadro(ventana, 1.0)
-    assert img[..., :3].max() == 0
+    sec = ventana.sequence
+    centro = img[sec.height // 2 - 60:sec.height // 2 + 60, sec.width // 2 - 400:sec.width // 2 + 400]
+    assert centro[..., :3].max() > 150, "no se pintó el aviso «Composición no encontrada»"
+    assert img[:100, :100, :3].max() == 0, "el aviso es chico: no tapa el cuadro"
     assert not ventana.design.edit_clip(clip)
 
 
