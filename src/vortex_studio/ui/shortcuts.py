@@ -57,6 +57,7 @@ GROUPS = {
     "marcar": "Marcar",
     "multicam": "Multicámara",
     "ver": "Ver",
+    "ventana": "Ventana",
 }
 
 # clave -> (nombre que ve el usuario, tecla de fábrica). El orden es el de
@@ -73,6 +74,7 @@ DEFAULTS: dict[str, tuple[str, str]] = {
     "archivo.guardar": ("Guardar", "Ctrl+S"),
     "archivo.guardar_como": ("Guardar como", "Ctrl+Shift+S"),
     "archivo.importar": ("Importar", "Ctrl+I"),
+    "archivo.nueva_carpeta": ("Nueva carpeta en el panel Proyecto", "Ctrl+B"),
     "archivo.exportar_video": ("Exportar medios", "Ctrl+M"),
     "archivo.exportar_cuadro": ("Exportar cuadro", "Ctrl+Shift+E"),
     "archivo.salir": ("Salir", "Ctrl+Q"),
@@ -192,6 +194,15 @@ DEFAULTS: dict[str, tuple[str, str]] = {
     "ver.ajustar": ("Ajustar timeline (que quepa todo)", "Shift+Z"),
     "ver.acercar": ("Acercar el timeline", "="),
     "ver.alejar": ("Alejar el timeline", "-"),
+
+    # Espacios de trabajo, como en Premiere: Alt+Shift+1…6 (sin Ctrl+Alt, que
+    # en teclado latinoamericano es AltGr). Ver `ui/workspaces.py`.
+    "ventana.espacio_1": ("Espacio de trabajo 1 (Edición)", "Alt+Shift+1"),
+    "ventana.espacio_2": ("Espacio de trabajo 2 (Color)", "Alt+Shift+2"),
+    "ventana.espacio_3": ("Espacio de trabajo 3 (Audio)", "Alt+Shift+3"),
+    "ventana.espacio_4": ("Espacio de trabajo 4 (Efectos)", "Alt+Shift+4"),
+    "ventana.espacio_5": ("Espacio de trabajo 5 (Gráficos)", "Alt+Shift+5"),
+    "ventana.espacio_6": ("Espacio de trabajo 6 (Montaje)", "Alt+Shift+6"),
 }
 
 # La distribución de antes de la 2.1, para quien ya se la sabía. Solo lo que

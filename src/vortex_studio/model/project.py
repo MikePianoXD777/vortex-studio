@@ -11,6 +11,7 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from vortex_studio.model.bins import Organizer
 from vortex_studio.model.blend import NORMAL, is_normal
 from vortex_studio.model.strips import Strip, db_to_gain
 from vortex_studio.model.audio_essential import DIALOGUE, EssentialSound
@@ -780,6 +781,8 @@ class Project:
     active_id: str = ""
     # De qué versión guardada salió esta copia. Ver `model/versions.py`.
     version_base: str = ""
+    # Carpetas y etiquetas del panel Proyecto. Ver `model/bins.py`.
+    organizer: Organizer = field(default_factory=Organizer)
 
     @property
     def active(self) -> Sequence:

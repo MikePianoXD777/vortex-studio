@@ -128,7 +128,9 @@ from vortex_studio.model.commands import RippleDelete, Slip, split_item
 from vortex_studio.model.serialize import item_from_dict, sequence_to_dict
 from vortex_studio.media.proxy import existing_proxy, needs_proxy
 from vortex_studio.model.media import VIDEO
+from vortex_studio.model.bins import Organizer
 from vortex_studio.ui.media_bin import MediaBin
+from vortex_studio.ui.workspaces import Workspaces
 from vortex_studio.ui.proxies import ProxyManager
 from vortex_studio.ui.render_queue import (
     CANCELLED,
@@ -234,7 +236,8 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
         super().__init__()
         self.project = Project()
         self.sequence = self.project.active
-        self.history = History()
+        self._org_last = None          # las carpetas en el último paso; ver `_org_delta`
+        self.history = self._new_history()
         self.history.reset(self.sequence)
         self._histories: dict[str, History] = {}    # uno por secuencia
         # Las secuencias que nacen de una edición —Anidar, Multicámara— y las
@@ -341,6 +344,10 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
         self.use_proxies = bool(load_settings().get("proxies", False))
 
         self._build_layout()
+        self.media_bin.set_organizer(self.project.organizer)
+        # Espacios de trabajo: la barra va en el centro de la barra de arriba.
+        self.workspaces = Workspaces(self)
+        self.top_bar.add_strip(self.workspaces.bar)     # segunda fila, centrada, como en Premiere
         self._build_menu()
         self._connect()
         self._init_mask_pen()
@@ -507,6 +514,8 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
         self._action(archivo, "Guardar &como…", "archivo.guardar_como", self.save_as)
         archivo.addSeparator()
         self._action(archivo, "&Importar…", "archivo.importar", self.import_media)
+        self._action(archivo, "Nueva &carpeta en Proyecto", "archivo.nueva_carpeta",
+                     lambda: self._new_bin_folder())
         self._action(archivo, "Importar al &panel de medios…", None,
                      lambda: self.import_to_bin())
         self._action(archivo, "Exportar &video…", "archivo.exportar_video", self.export_video)
@@ -812,6 +821,9 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
             self._action(camaras, f"Cámara {indice + 1}", f"multicam.camara_{indice + 1}",
                          lambda _=False, i=indice: self.switch_angle(i))
 
+        ventana = self.menuBar().addMenu("Ven&tana")
+        self.workspaces.build_menu(ventana)
+
         ver = self.menuBar().addMenu("&Ver")
         self._action(ver, "Pantalla &completa", "ver.pantalla_completa", self.toggle_fullscreen)
         self._snap_action = self._action(ver, "A&justar (imán)", "ver.iman", self.toggle_snapping)
@@ -957,6 +969,7 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
         self.media_bin.insert_requested.connect(
             lambda path: self.place_media(path, at=self.timeline.playhead))
         self.media_bin.open_requested.connect(self.open_in_source)
+        self.media_bin.organize_changed.connect(lambda etiqueta: self._commit(etiqueta))
         self.media_bin.title_requested.connect(lambda posicion: self.add_title(posicion))
         self.media_bin.subtitles_requested.connect(lambda: self.import_subtitles())
         self.render_queue.finished.connect(self._render_finished)
@@ -1830,7 +1843,33 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
 
     def _refresh_bin(self) -> None:
         self.media_bin.set_proxies(self._proxy_paths)
+        self.media_bin.set_organizer(self.project.organizer)
         self.media_bin.set_library(self.project.media)
+
+    def _new_bin_folder(self) -> None:
+        """Ctrl+B: carpeta nueva en el panel Proyecto, lista para ponerle nombre."""
+        self.media_bin.show()
+        self.media_bin.raise_()
+        self.media_bin.new_folder_interactive()
+
+    def _new_history(self) -> History:
+        """Un historial que también recuerda los cambios de carpetas de cada paso."""
+        historial = History()
+        historial.extra = self._org_delta
+        historial.extra_apply = self._apply_organizer
+        return historial
+
+    def _org_delta(self):
+        """Lo que cambió en las carpetas desde el último paso (de cualquier secuencia)."""
+        delta = self.project.organizer.delta_since(self._org_last)
+        self._org_last = self.project.organizer.to_dict()
+        return delta
+
+    def _apply_organizer(self, lado: dict) -> None:
+        """Deshacer o rehacer un paso: solo se tocan las carpetas de ese paso."""
+        self.project.organizer.patch(lado)
+        self._org_last = self.project.organizer.to_dict()
+        self.media_bin.set_organizer(self.project.organizer)
 
     def import_to_bin(self, paths=None) -> int:
         """Trae archivos al panel de medios sin ponerlos en el timeline."""
@@ -3650,7 +3689,7 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow)
         previo = self._histories.get(ident)
         # Un objeto por secuencia: reusar el mismo y reiniciarlo borraba
         # también el de la secuencia que se acababa de guardar.
-        self.history = previo if previo is not None else History()
+        self.history = previo if previo is not None else self._new_history()
         self._adopt(destino, reset_history=previo is None)
         self._update_title()
         self.statusBar().showMessage(f"Editando «{destino.name}».", 4000)
