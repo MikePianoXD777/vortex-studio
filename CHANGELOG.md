@@ -12,6 +12,71 @@ compatibilidad: lo que guardes en un `.vortex` abre en todas las `1.x`.
 
 Nada todavía.
 
+## [2.1.0] — 2026-11-27
+
+**Hecho Premiere Pro.** Si vienes de Premiere, abres Vortex Studio y editas con
+las manos: las mismas teclas, las mismas herramientas y los mismos paneles. Tus
+proyectos `.vortex` abren igual y los atajos de antes siguen a un clic.
+
+### Edición
+
+- **Las herramientas de Premiere:** rizo (`B`), rodante (`N`), ajuste de
+  velocidad (`R`), deslizar (`U`), selección de pista hacia adelante (`A`),
+  mano (`H`) y zoom (`Z`), además de selección, cuchilla y slip.
+- **Recortes de Premiere:** `Q` y `W` recortan con rizo hasta el playhead, `E`
+  extiende la edición, elevar (`;`) y extraer (`'`) quitan lo que hay entre
+  las marcas, con o sin hueco. Las pistas de destino y el bloqueo de
+  sincronía se respetan, y lo enlazado se edita junto.
+- **Monitor de origen:** doble clic en un medio lo abre con sus propias marcas;
+  `,` inserta y `.` sobrescribe en la secuencia. `F` busca el fotograma que
+  coincide y `Shift+R`, al revés.
+- **J/K/L con sonido:** cada `J` o `L` va más rápido (1×, 2×, 4×), `Shift`
+  los hace ir en cámara lenta y el audio se oye a esa velocidad, también
+  hacia atrás.
+- **Pegar e insertar** (`Ctrl+Shift+V`) abre espacio en lugar de pisar.
+- **Los atajos de Premiere de fábrica.** El diálogo de atajos tiene
+  **Distribución → Vortex clásico** para volver a los de antes.
+
+### Efectos y color
+
+- **Controles de efectos** como en Premiere: cada propiedad con su
+  cronómetro y una mini línea de tiempo de keyframes al lado.
+- **Bandas de volumen y opacidad** en los clips del timeline: se arrastran
+  para cambiar el nivel, y `Ctrl`+clic pone o quita un keyframe.
+- **Máscaras libres con la pluma** (`P`): trazados bezier sobre el monitor,
+  con calado, expansión, invertir, varias máscaras con modo y trazado
+  animado.
+- **Lumetri Color:** corrección básica, creativa, curvas con puntos, ruedas
+  de color, HSL secundario, cuentagotas y Auto.
+- **Biblioteca de transiciones:** empujar, deslizar, barrido, iris, zoom,
+  desenfoque, giro, reloj, película y destello, en el panel Efectos. Hay
+  una transición por defecto para video y otra para audio (`Ctrl+D`,
+  `Ctrl+Shift+D`, `Shift+D`).
+
+### Audio
+
+- **Mezclador de pistas** con paneo, nivel y Master.
+- **Ganancia de audio** (`G`) y **Audio esencial**: diálogo, música, efectos
+  y ambiente con sus ajustes listos.
+
+### Texto
+
+- **Voz a texto local** (sin internet): el panel Texto transcribe, deja editar
+  el video borrando palabras y crea subtítulos.
+
+### Exportar
+
+- **Exportar como Media Encoder** (`Ctrl+M`): los presets de Premiere,
+  codificación por la tarjeta NVIDIA (NVENC) con caída a software, y GIF en
+  dos pasadas con mejor color.
+
+### Arreglos
+
+- La cruzada ya no se oscurece a la mitad.
+- Las transiciones usan el material de más del archivo en el cruce y tienen
+  piso y tope de duración.
+- El medidor de audio sigue a la reproducción a cualquier velocidad.
+
 ## [2.0.0] — 2026-11-08
 
 **Vortex Photo: ahora también editas fotos.** Al abrir, la tarjeta **Fotos** ya

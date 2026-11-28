@@ -275,53 +275,78 @@ stored in `atajos.json`, in the system config folder
 (`~/.config/vortex-studio/` on Linux). The editor won't allow `Ctrl+Alt` —
 it's AltGr on Latin American keyboards — nor two actions on the same key.
 
-These are the defaults:
+The defaults are **Premiere Pro's**: if you come from Premiere, you edit by
+muscle memory. Where Premiere uses `Ctrl+Alt`, the closest key is used
+instead. Used to the old ones? In the same dialog, **Layout → Vortex
+classic** brings them back in one click.
 
 | File | |
 |---|---|
 | `Ctrl+N` / `Ctrl+O` | New / open project |
 | `Ctrl+S` / `Ctrl+Shift+S` | Save / save as |
 | `Ctrl+I` | Import video, audio or image |
-| `Ctrl+E` | Export (video or audio only) |
+| `Ctrl+M` | Export media |
 | `Ctrl+Shift+E` | Export the current frame to PNG |
+
+| Tools | |
+|---|---|
+| `V` | Selection |
+| `A` | Track select forward |
+| `B` / `N` | Ripple edit / rolling edit |
+| `R` | Rate stretch |
+| `C` | Razor |
+| `Y` / `U` | Slip / slide |
+| `P` | Pen: freeform mask on the monitor |
+| `H` / `Z` | Hand / zoom |
 
 | Edit | |
 |---|---|
 | `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo |
-| `V` / `C` / `Y` | Selection / razor / slip tool |
-| `S` / `Ctrl+K` | Split at the playhead |
+| `Ctrl+K` / `Ctrl+Shift+K` | Add edit / to all tracks |
+| `Q` / `W` | Ripple trim previous / next edit to playhead |
+| `E` | Extend selected edit to playhead |
+| `,` / `.` | Insert / overwrite from the source monitor |
+| `;` / `'` | Lift / extract between the marks |
+| `F` / `Shift+R` | Match frame / reverse match frame |
 | `Alt+,` / `Alt+.` | Slip the content one frame back / forward |
-| `Ctrl+D` | Duplicate |
+| `Alt+←` / `Alt+→` | Nudge the clip one frame |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste clips |
-| `Ctrl+Shift+V` | Paste attributes (color, transform, speed…) |
+| `Ctrl+Shift+V` / `Alt+Shift+V` | Paste insert / paste attributes |
+| `Ctrl+A` / `Ctrl+Shift+A` | Select all / deselect all |
 | `Ctrl+L` | Link or unlink video and audio |
-| `Ctrl+/` | Keyboard shortcuts |
-| `Ctrl+Shift+D` | Fade the clip in and out |
-| `Ctrl+Shift+F` | Freeze the current frame |
-| `Ctrl+Shift+K` | Key every transform property |
-| `Ctrl+Shift+P` | Picture in picture |
-| `Del` / `Shift+Del` | Delete / ripple delete |
-| `Ctrl+T` / `Ctrl+Shift+T` | Insert text / subtitle |
-
-| Playback | |
-|---|---|
-| `Space` | Play / pause |
-| `←` `→` | Frame by frame |
-| `Shift`+arrows / `Ctrl`+arrows | Jump 1 s / 10 s |
-| `Home` / `End` | Go to start / end |
-| `J` `K` `Shift+L` | Slower / normal / faster |
-| `L` | Loop |
-| `Ctrl+Shift+A` / `Ctrl+Shift+B` | Cross dissolve / dip to black with the previous clip |
-| `I` `O` / `Ctrl+Shift+X` | Mark in, out / clear marks |
-| `M` / `Shift+M` | Add marker / edit it: name, note and color |
-| `Alt+Shift+M` | Marker inside the selected clip |
-| `Shift+K` | Keyframe editor |
-| `Enter` | Render the zone (between marks, or everything) |
 | `Ctrl+Shift+N` | Nest the selection into a sequence |
+| `Del` / `Shift+Del` | Delete / ripple delete |
+| `Ctrl+D` / `Ctrl+Shift+D` / `Shift+D` | Default video / audio / both transitions |
+| `Ctrl+Shift+B` | Fade to black |
+| `Ctrl+R` | Speed/duration |
+| `G` | Audio gain |
+| `Ctrl+Shift+F` | Freeze the current frame |
+| `Alt+Shift+K` / `Shift+K` | Keyframe everything / keyframe editor |
+| `Ctrl+Shift+P` | Picture in picture |
+| `Ctrl+T` / `Ctrl+Shift+T` | Insert text / subtitle |
+| `Ctrl+/` | Keyboard shortcuts |
+
+| Playback and navigation | |
+|---|---|
+| `Space` | Play / stop |
+| `J` `K` `L` | Back / stop / forward; press `J` or `L` again for 2× and 4×, with sound |
+| `Shift+J` / `Shift+L` | Slow motion (½× and ¼×) back / forward |
+| `Ctrl+Shift+Space` | Play from in to out |
+| `←` `→` / `Shift`+arrows | One frame / five frames |
+| `Ctrl+←` / `Ctrl+→` | Ten seconds |
+| `↑` `↓` / `Shift+↑` `Shift+↓` | Previous / next edit (on the targeted tracks / on all) |
+| `Home` / `End` | Go to start / end |
+| `I` `O` / `X` / `/` | Mark in, out / the clip / the selection |
+| `Shift+I` / `Shift+O` | Go to in / out |
+| `Ctrl+Shift+I` / `Ctrl+Shift+O` / `Ctrl+Shift+X` | Clear in / out / both |
+| `M` | Add marker (on an existing one, edits it: name, note and color) |
+| `Shift+M` / `Ctrl+Shift+M` | Next / previous marker |
+| `Alt+Shift+M` | Marker inside the selected clip |
+| `Enter` | Render the zone (between marks, or everything) |
 | `1` `2` `3` `4` | Cut to that camera in a multicam |
-| `Shift+↓` `Shift+↑` | Next / previous marker |
-| `F` | Fullscreen |
-| `=` / `-` / `Shift+Z` | Zoom the timeline in / out / to fit |
+| `S` | Timeline snapping |
+| `=` / `-` / `Shift+Z` | Zoom in / out / fit the timeline |
+| `Ctrl+\|` | Full screen (the key at the top left) |
 
 On the timeline: the wheel scrolls it sideways and `Ctrl`+wheel zooms
 without moving what's under the cursor; there's a scroll bar below and zoom
