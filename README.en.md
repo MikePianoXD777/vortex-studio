@@ -7,11 +7,17 @@ A non-linear video editor. Part of Vortex Suite.
 The features of DaVinci Resolve, CapCut, Premiere Pro and After Effects, but
 easy to use. The capability, yes; the complexity, no.
 
-> ### ✅ Version 2.0 — `2.0.0`
+> ### ✅ Version 2.1 — `2.1.0`
 >
-> **Now photos too.** On opening you choose Video or **Photos**: Vortex Photo is
+> **Made Premiere Pro.** Premiere's keys, tools and panels: J/K/L with sound,
+> ripple, rolling, slide, a source monitor with insert and overwrite, Effect
+> Controls, Lumetri Color, a mixer, workspaces, folders and pen masks. Plus
+> **Design**: motion graphics like After Effects, with Essential Graphics in
+> the editor. It passes 3025 automated tests.
+>
+> **2.0: now photos too.** On opening you choose Video or **Photos**: Vortex Photo is
 > a layered canvas with filters, adjustments, text, shapes, masks and blend modes,
-> easy to use. It passes 2190 automated tests.
+> easy to use.
 >
 > **1.0.** Everything that felt broken is closed: audio follows transitions,
 > the mix no longer clips and has a meter, the timeline scrolls sideways and
