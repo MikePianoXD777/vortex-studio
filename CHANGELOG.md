@@ -113,6 +113,18 @@ proyectos `.vortex` abren igual y los atajos de antes siguen a un clic.
 - Las transiciones usan el material de más del archivo en el cruce y tienen
   piso y tope de duración.
 - El medidor de audio sigue a la reproducción a cualquier velocidad.
+- **La ventana cabe en una pantalla de 1920** con cualquier espacio de
+  trabajo: el inspector ya no se sale ni se esconde el botón Exportar. Con
+  poco espacio, las barras del timeline y de reproducción se compactan.
+- La barra de estado dice qué herramienta está activa.
+- «Importa un video para empezar» solo sale con el proyecto vacío; en un
+  hueco de la secuencia se ve negro.
+- Deshacer Elevar o Extraer devuelve las marcas de entrada y salida.
+- «Agregar a la secuencia» de Diseño ya no pisa al gráfico anterior: usa una
+  pista libre o crea una.
+- La ventana de Diseño se cierra con `Esc` o `Ctrl+W`.
+- Importar (`Ctrl+I`) deja elegir varios archivos, y los diálogos de Qt
+  salen en español.
 
 ## [2.0.0] — 2026-11-08
 

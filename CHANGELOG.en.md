@@ -110,6 +110,18 @@ by muscle memory: the same keys, the same tools and the same panels. Your
 - Transitions use the file's extra footage in the overlap and have a
   minimum and maximum duration.
 - The audio meter follows playback at any speed.
+- **The window fits a 1920 screen** in every workspace: the inspector no
+  longer spills over and the Export button no longer disappears. With little
+  room, the timeline and playback bars become compact.
+- The status bar says which tool is active.
+- "Import a video to start" only shows on an empty project; a gap in the
+  sequence shows black.
+- Undoing Lift or Extract brings back the in and out marks.
+- Design's "Add to sequence" no longer overwrites the previous graphic: it
+  uses a free track or creates one.
+- The Design window closes with `Esc` or `Ctrl+W`.
+- Import (`Ctrl+I`) lets you pick several files, and Qt's dialogs are in
+  Spanish when the system is.
 
 ## [2.0.0] — 2026-11-08
 
