@@ -153,6 +153,11 @@ class EditDialog(QDialog):
 
         self.rename_button = QPushButton("Renombrar…")
         self.delete_button = QPushButton("Borrar")
+        self.factory_button = QPushButton("Restaurar los de fábrica")
+        self.factory_button.setToolTip("Vuelven Edición, Color, Audio, Efectos, Gráficos y "
+                                       "Montaje con su diseño de fábrica")
+        self.factory_button.clicked.connect(self.restore_factory)
+        self.restore_requested = False
         self.up_button = QPushButton("Subir")
         self.down_button = QPushButton("Bajar")
         self.rename_button.clicked.connect(self._rename)
@@ -160,7 +165,8 @@ class EditDialog(QDialog):
         self.up_button.clicked.connect(lambda: self._move(-1))
         self.down_button.clicked.connect(lambda: self._move(1))
         columna = QVBoxLayout()
-        for boton in (self.rename_button, self.delete_button, self.up_button, self.down_button):
+        for boton in (self.rename_button, self.delete_button, self.up_button, self.down_button,
+                      self.factory_button):
             columna.addWidget(boton)
         columna.addStretch(1)
 
@@ -173,6 +179,21 @@ class EditDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addLayout(cuerpo)
         layout.addWidget(botones)
+
+    def restore_factory(self) -> None:
+        """Los seis de fábrica primero y, después, los propios que ya había."""
+        propios = [(a, n) for a, n in self.result_rows() if n not in FACTORY]
+        self.list.clear()
+        for nombre in FACTORY:
+            item = QListWidgetItem(nombre)
+            item.setData(Qt.UserRole, nombre)
+            self.list.addItem(item)
+        for antes, nombre in propios:
+            item = QListWidgetItem(nombre)
+            item.setData(Qt.UserRole, antes)
+            self.list.addItem(item)
+        self.restore_requested = True
+        self.list.setCurrentRow(0)
 
     def _rename(self) -> None:
         item = self.list.currentItem()
@@ -222,10 +243,7 @@ class Workspaces(QObject):
                 if isinstance(datos.get("guardados"), dict) else []:
             if isinstance(fila, dict) and isinstance(fila.get("estado"), str):
                 self._saved[str(nombre)] = fila
-        orden = [n for n in datos.get("orden", []) if isinstance(n, str)] \
-            if isinstance(datos.get("orden"), list) else []
-        self.names = list(dict.fromkeys(orden)) or list(FACTORY)
-        self.names = [n for n in self.names if n in FACTORY or n in self._saved] or list(FACTORY)
+        self.names = self._valid_order(datos.get("orden"))
         actual = datos.get("actual")
         self.current = actual if actual in self.names else self.names[0]
         # El de fábrica de Edición es la disposición con la que arrancó la
@@ -236,6 +254,22 @@ class Workspaces(QObject):
         self.actions: list[QAction] = []
         self.menu_actions: dict[str, QAction] = {}
         self.bar.set_names(self.names, self.current)
+
+    def _valid_order(self, orden) -> list[str]:
+        """El orden guardado, o los de fábrica (con los propios que sí existan).
+
+        Un orden dañado —que no sea lista, con nombres vacíos, repetidos o que no
+        sean texto— no puede borrar los seis de fábrica: se descarta entero y se
+        vuelve a los de fábrica más los espacios propios que tengan su diseño.
+        """
+        propios = [n for n in self._saved if n not in FACTORY]
+        if not isinstance(orden, list) or not orden:
+            return list(FACTORY) + propios
+        limpios = [n for n in orden if isinstance(n, str) and n.strip() and n == n.strip()]
+        if len(limpios) != len(orden) or len(set(limpios)) != len(limpios):
+            return list(FACTORY) + propios
+        validos = [n for n in limpios if n in FACTORY or n in self._saved]
+        return validos or list(FACTORY) + propios
 
     # --- estado ---------------------------------------------------------
 
@@ -333,11 +367,9 @@ class Workspaces(QObject):
         try:
             usado = fila is not None and self._apply_state(fila)
             if not usado:
-                if nombre in SPECS:
-                    self._apply_state(self._factory(nombre))
-                    self._after_factory(nombre)
-                else:
-                    self._apply_state(self._factory("Edición"))
+                self._apply_state(self._factory(nombre if nombre in SPECS else "Edición"))
+            if nombre in SPECS:
+                self._after_factory(nombre)
         finally:
             # Se acomoda todo de una vez antes de volver a pintar: sin esto una
             # pestaña de paneles vieja se quedaba dibujada un instante.
@@ -404,12 +436,20 @@ class Workspaces(QObject):
         self._rebuild()
         return True
 
-    def edit(self, rows: list[tuple[str, str]]) -> None:
-        """Aplica lo del diálogo: `rows` = [(nombre de antes, nombre nuevo)] en orden."""
+    def edit(self, rows: list[tuple[str, str]], restore_factory: bool = False) -> None:
+        """Aplica lo del diálogo: `rows` = [(nombre de antes, nombre nuevo)] en orden.
+
+        Con `restore_factory`, los seis de fábrica vuelven a su diseño original
+        (se olvida lo que el usuario había guardado en ellos).
+        """
         if not rows:
             return
+        if restore_factory:
+            self._saved = {n: f for n, f in self._saved.items() if n not in FACTORY}
         nuevos = {}
         for antes, ahora in rows:
+            if restore_factory and ahora in FACTORY:
+                continue
             if antes in self._saved:
                 nuevos[ahora] = self._saved[antes]
             elif antes in SPECS and ahora != antes:
@@ -486,4 +526,4 @@ class Workspaces(QObject):
     def _open_edit(self) -> None:
         dialogo = EditDialog(self.main, self.names)
         if dialogo.exec() == QDialog.Accepted:
-            self.edit(dialogo.result_rows())
+            self.edit(dialogo.result_rows(), dialogo.restore_requested)

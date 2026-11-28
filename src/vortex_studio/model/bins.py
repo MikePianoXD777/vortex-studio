@@ -139,9 +139,10 @@ class Organizer:
         if carpeta is None:
             return False
         self.labels.pop(self.folder_key(folder_id), None)
-        for otra in self.folders.values():
+        for otra in list(self.folders.values()):
             if otra.parent == folder_id:
                 otra.parent = carpeta.parent
+                otra.name = self.unique_name(carpeta.parent, otra.name, ignore=otra.id)
         for clave, donde in list(self.placement.items()):
             if donde == folder_id:
                 if carpeta.parent == ROOT:
@@ -201,30 +202,106 @@ class Organizer:
 
     @classmethod
     def from_dict(cls, data) -> "Organizer":
-        """Tolerante: lo dañado se tira, nunca truena (un proyecto viejo trae None)."""
+        """Tolerante: lo dañado se tira, nunca truena (un proyecto viejo trae None).
+
+        Valida los tipos de todo (un archivo editado a mano o cortado puede
+        traer cualquier cosa), descarta lo que no sirve y deja que lo demás
+        caiga a la raíz. Rompe los ciclos y repite los nombres de hermanas.
+        """
         org = cls()
         if not isinstance(data, dict):
             return org
-        for fila in data.get("carpetas") or []:
-            if isinstance(fila, dict) and fila.get("id") and fila.get("name"):
-                org.folders[str(fila["id"])] = Folder(str(fila["id"]), str(fila["name"]),
-                                                      str(fila.get("parent") or ROOT))
-        for carpeta in org.folders.values():     # un padre que no existe sube a la raíz
-            if carpeta.parent not in org.folders:
-                carpeta.parent = ROOT
-        for clave, donde in (data.get("ubicacion") or {}).items() \
-                if isinstance(data.get("ubicacion"), dict) else []:
-            if donde in org.folders:
-                org.placement[str(clave)] = str(donde)
-        for clave, valor in (data.get("etiquetas") or {}).items() \
-                if isinstance(data.get("etiquetas"), dict) else []:
+        crudas = data.get("carpetas")
+        for fila in crudas if isinstance(crudas, list) else []:
+            if not isinstance(fila, dict):
+                continue
+            ident, nombre, padre = fila.get("id"), fila.get("name"), fila.get("parent")
+            if not isinstance(ident, str) or not ident or not isinstance(nombre, str) \
+                    or not nombre.strip():
+                continue
+            org.folders[ident] = Folder(ident, nombre.strip(),
+                                        padre if isinstance(padre, str) else ROOT)
+        ubicacion = data.get("ubicacion")
+        for clave, donde in ubicacion.items() if isinstance(ubicacion, dict) else []:
+            if isinstance(clave, str) and isinstance(donde, str) and donde in org.folders:
+                org.placement[clave] = donde
+        etiquetas = data.get("etiquetas")
+        for clave, valor in etiquetas.items() if isinstance(etiquetas, dict) else []:
+            if not isinstance(clave, str) or isinstance(valor, bool) \
+                    or not isinstance(valor, (int, float)):
+                continue
             try:
-                valor = int(valor)
-            except (TypeError, ValueError):
+                valor = int(valor)          # Infinity da OverflowError y NaN ValueError
+            except (TypeError, ValueError, OverflowError):
                 continue
             if 0 < valor < len(LABELS):
-                org.labels[str(clave)] = valor
+                org.labels[clave] = valor
+        org.repair()
         return org
+
+    def repair(self) -> None:
+        """Deja el árbol sano: padres que existen, sin ciclos y sin nombres repetidos."""
+        for carpeta in self.folders.values():
+            if carpeta.parent not in self.folders or carpeta.parent == carpeta.id:
+                carpeta.parent = ROOT
+        for inicio in list(self.folders):          # un ciclo (A→B→A): sus miembros van a la raíz
+            camino, actual = [], inicio
+            while actual in self.folders and actual not in camino:
+                camino.append(actual)
+                actual = self.folders[actual].parent
+            if actual in camino:
+                for miembro in camino[camino.index(actual):]:
+                    self.folders[miembro].parent = ROOT
+        usados: dict[str, set[str]] = {}
+        for carpeta in self.folders.values():
+            vistos = usados.setdefault(carpeta.parent, set())
+            nombre, n = carpeta.name, 2
+            while nombre.lower() in vistos:
+                nombre, n = f"{carpeta.name} {n}", n + 1
+            carpeta.name = nombre
+            vistos.add(nombre.lower())
+        for clave, donde in list(self.placement.items()):
+            if donde not in self.folders:
+                del self.placement[clave]
+
+    # --- cambios por paso (para deshacer) -----------------------------------
+
+    def _maps(self) -> dict:
+        return {"carpetas": {f.id: [f.name, f.parent] for f in self.folders.values()},
+                "ubicacion": dict(self.placement), "etiquetas": dict(self.labels)}
+
+    def delta_since(self, antes: dict | None) -> dict | None:
+        """Lo que cambió respecto de un estado anterior (`to_dict()`), o None.
+
+        Devuelve `{"antes": …, "despues": …}` solo con las entradas que cambiaron
+        (None = no existía). Deshacer aplica «antes» y rehacer «despues»: así un
+        paso solo toca lo suyo, aunque otras secuencias hayan cambiado carpetas.
+        """
+        viejo = Organizer.from_dict(antes)._maps()
+        nuevo = self._maps()
+        previo, siguiente = {}, {}
+        for grupo in nuevo:
+            a, b = viejo[grupo], nuevo[grupo]
+            for clave in a.keys() | b.keys():
+                if a.get(clave) != b.get(clave):
+                    previo.setdefault(grupo, {})[clave] = a.get(clave)
+                    siguiente.setdefault(grupo, {})[clave] = b.get(clave)
+        return {"antes": previo, "despues": siguiente} if previo or siguiente else None
+
+    def patch(self, lado: dict) -> None:
+        """Aplica un lado de `delta_since` sobre el estado de ahora."""
+        for clave, valor in (lado.get("carpetas") or {}).items():
+            if valor is None:
+                self.folders.pop(clave, None)
+            else:
+                self.folders[clave] = Folder(clave, valor[0], valor[1])
+        for grupo, destino in (("ubicacion", self.placement), ("etiquetas", self.labels)):
+            for clave, valor in (lado.get(grupo) or {}).items():
+                if valor is None:
+                    destino.pop(clave, None)
+                else:
+                    destino[clave] = valor
+        self.repair()
 
     def copy(self) -> "Organizer":
         return Organizer.from_dict(self.to_dict())

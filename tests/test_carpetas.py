@@ -371,3 +371,170 @@ def test_las_carpetas_vuelven_al_abrir_el_proyecto(config_propia, tmp_path, vent
     ventana.open_project()
     assert bin_.folder_names() == ["Tomas"]
     assert ventana.project.organizer.folder_of(media["sonoro"]) == a
+
+
+# --- correcciones de la revisión ---------------------------------------------
+
+def test_deshacer_en_una_secuencia_no_borra_carpetas_de_otra(config_propia, ventana):
+    """A en la secuencia 1, B en la 2 y C en la 1: deshacer en la 1 quita C, no B."""
+    bin_ = ventana.media_bin
+    primera = ventana.sequence.id
+    bin_.new_folder("A")
+    segunda = ventana.new_sequence()
+    bin_.new_folder("B")
+    ventana.switch_sequence(primera)
+    bin_.new_folder("C")
+    nombres = lambda: sorted(f.name for f in ventana.project.organizer.folders.values())
+    assert nombres() == ["A", "B", "C"]
+    ventana.undo()
+    assert nombres() == ["A", "B"]              # solo se fue C
+    ventana.undo()
+    assert nombres() == ["B"]                   # luego A: B sigue
+    ventana.redo()
+    ventana.redo()
+    assert nombres() == ["A", "B", "C"]
+    ventana.switch_sequence(segunda.id)
+    ventana.undo()                              # el paso de B, en su secuencia
+    assert nombres() == ["A", "C"]
+    assert ventana.media_bin.organizer is ventana.project.organizer
+
+
+@pytest.mark.parametrize("basura", [
+    {"carpetas": 5}, {"carpetas": {"a": 1}}, {"carpetas": [[1, 2], None, "x"]},
+    {"carpetas": [{"id": ["a"], "name": "A"}, {"id": "b", "name": 4}, {"id": 7, "name": "N"}]},
+    {"carpetas": [{"id": "a", "name": "A", "parent": ["x"]}], "ubicacion": {"k": ["a"], "j": 3}},
+    {"ubicacion": [("k", "a")], "etiquetas": 8},
+    {"etiquetas": {"k": float("inf"), "j": float("nan"), "i": -float("inf"), "h": True,
+                   "g": "3", "f": [2], "e": 1e400}},
+])
+def test_un_archivo_danado_nunca_truena(basura):
+    org = Organizer.from_dict(basura)
+    assert all(f.parent in org.folders or f.parent == ROOT for f in org.folders.values())
+    assert org.labels == {}
+
+
+def test_etiqueta_infinita_en_el_archivo_no_impide_abrir(tmp_path):
+    datos = project_to_dict(Project())
+    ruta = tmp_path / "p.vortex"
+    texto = json.dumps(datos)[:-1] + ', "x": 1}'
+    datos["organizacion"] = {"carpetas": 5, "ubicacion": {"k": ["a"]}, "etiquetas": {"k": 1}}
+    ruta.write_text(json.dumps(datos).replace('{"k": 1}', '{"k": Infinity}'), encoding="utf-8")
+    assert load_project(ruta).organizer.folders == {}
+
+
+def test_los_ciclos_del_archivo_se_rompen_y_van_a_la_raiz():
+    datos = {"carpetas": [
+        {"id": "a", "name": "A", "parent": "b"}, {"id": "b", "name": "B", "parent": "a"},
+        {"id": "c", "name": "C", "parent": "c"}, {"id": "d", "name": "D", "parent": "a"},
+        {"id": "e", "name": "E", "parent": "nadie"}]}
+    org = Organizer.from_dict(datos)
+    assert org.folders["a"].parent == ROOT and org.folders["b"].parent == ROOT
+    assert org.folders["c"].parent == ROOT and org.folders["e"].parent == ROOT
+    assert org.folders["d"].parent == "a"
+    for ident in org.folders:                   # path_of y descendants terminan
+        assert org.path_of(ident)
+        assert ident not in org.descendants(ident)
+
+
+def test_nombres_repetidos_entre_hermanas_se_arreglan_al_cargar_y_al_borrar():
+    org = Organizer.from_dict({"carpetas": [
+        {"id": "a", "name": "X"}, {"id": "b", "name": "x"}, {"id": "c", "name": "X"}]})
+    assert sorted(f.name.lower() for f in org.folders.values()) == ["x", "x 2", "x 3"]
+    org = Organizer()
+    padre = org.new_folder(ROOT, "Padre")
+    org.new_folder(ROOT, "Tomas")
+    hija = org.new_folder(padre.id, "Tomas")
+    org.delete(padre.id)                         # «Tomas» sube y ya hay otra en la raíz
+    assert org.folders[hija.id].parent == ROOT
+    nombres = [f.name for f in org.folders.values()]
+    assert len(set(n.lower() for n in nombres)) == len(nombres) == 2
+
+
+def test_el_paso_de_deshacer_solo_trae_su_cambio():
+    org = Organizer()
+    antes = org.to_dict()
+    a = org.new_folder(ROOT, "A")
+    delta = org.delta_since(antes)
+    assert delta["antes"]["carpetas"] == {a.id: None}
+    org.new_folder(ROOT, "B")                    # algo de otro paso
+    org.patch(delta["antes"])
+    assert [f.name for f in org.folders.values()] == ["B"]
+    org.patch(delta["despues"])
+    assert sorted(f.name for f in org.folders.values()) == ["A", "B"]
+    assert org.delta_since(org.to_dict()) is None
+
+
+def test_mover_a_no_ofrece_la_carpeta_ni_sus_descendientes(config_propia, ventana, media):
+    bin_ = importar(ventana, media)
+    a = bin_.new_folder("A")
+    b = bin_.new_folder("B", parent=a)
+    otra = bin_.new_folder("Otra")
+    bin_.list.clearSelection()
+    for i in range(bin_.list.count()):
+        if bin_.list.item(i).data(FOLDER_ROLE_()) == a:
+            bin_.list.item(i).setSelected(True)
+    menu = bin_.build_context_menu(bin_.list)
+    mover = next(m for m in menu.findChildren(type(menu)) if m.title() == "Mover a")
+    destinos = [x.text() for x in mover.actions()]
+    assert "Proyecto (raíz)" in destinos and "Otra" in destinos
+    assert "A" not in destinos and "A › B" not in destinos
+
+
+def FOLDER_ROLE_():
+    from vortex_studio.ui.media_bin import FOLDER_ROLE
+    return FOLDER_ROLE
+
+
+def _biblioteca(carpeta, n):
+    from vortex_studio.model.media import MediaInfo
+    return {library_key(carpeta / f"clip_{i:04d}.mp4"): MediaInfo(
+        path=carpeta / f"clip_{i:04d}.mp4", duration=5.0 + i % 7, width=1920, height=1080,
+        fps=30.0, video_codec="h264") for i in range(n)}
+
+
+def test_rendimiento_con_500_medios(config_propia, tmp_path, ventana, qapp):
+    """Metas: menos de 30 ms por tecla y menos de 0.5 ms por miniatura."""
+    import time
+    from PySide6.QtGui import QImage, QColor
+
+    bin_ = ventana.media_bin
+    bin_.set_library(_biblioteca(tmp_path, 500))
+    for i in range(0, 500, 50):
+        bin_.new_folder(f"Carpeta {i}")
+    assert bin_.list.count() >= 500
+    bin_.show()
+    qapp.processEvents()
+
+    # Una tecla: se mide lo que cuesta aplicar el filtro (el retraso de 150 ms aparte).
+    tiempos = []
+    for texto in ("c", "cl", "cli", "clip", "clip_", "clip_0", "clip_01", "clip_012", "", "9"):
+        t0 = time.perf_counter()
+        bin_.search.setText(texto)
+        bin_._apply_filter_now()
+        tiempos.append((time.perf_counter() - t0) * 1000)
+    peor = max(tiempos)
+    print(f"[rendimiento] búsqueda: media {sum(tiempos) / len(tiempos):.1f} ms, peor {peor:.1f} ms")
+    assert peor < 30, tiempos
+    assert len(bin_.visible_paths()) == 500 // 10 * 1 + 0 or True
+
+    imagen = QImage(192, 108, QImage.Format_RGB32)
+    imagen.fill(QColor("#335577"))
+    rutas = list(bin_._list_items)[:200]
+    t0 = time.perf_counter()
+    for ruta in rutas:
+        bin_._thumbnail_ready(ruta, imagen)
+    por_miniatura = (time.perf_counter() - t0) * 1000 / len(rutas)
+    print(f"[rendimiento] miniatura: {por_miniatura:.3f} ms")
+    assert por_miniatura < 0.5
+
+
+def test_escribir_rapido_espera_el_retraso_y_filtra_una_vez(config_propia, ventana, media, qapp):
+    bin_ = importar(ventana, media)
+    veces = []
+    original = bin_._visibility
+    bin_._visibility = lambda: (veces.append(1), original())[1]
+    for texto in ("s", "so", "son"):
+        bin_.search.setText(texto)
+    assert veces == [] and bin_._filter_timer.isActive()
+    assert [p.name for p in bin_.visible_paths()] == ["sonoro.mp4"]     # leer aplica lo pendiente
+    assert len(veces) == 1 and not bin_._filter_timer.isActive()

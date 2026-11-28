@@ -234,6 +234,7 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
         super().__init__()
         self.project = Project()
         self.sequence = self.project.active
+        self._org_last = None          # las carpetas en el último paso; ver `_org_delta`
         self.history = self._new_history()
         self.history.reset(self.sequence)
         self._histories: dict[str, History] = {}    # uno por secuencia
@@ -1832,15 +1833,22 @@ class MainWindow(PremiereEditMixin, TransitionsMixin, QMainWindow):
         self.media_bin.new_folder_interactive()
 
     def _new_history(self) -> History:
-        """Un historial que también recuerda las carpetas del panel Proyecto."""
+        """Un historial que también recuerda los cambios de carpetas de cada paso."""
         historial = History()
-        historial.extra = lambda: self.project.organizer.to_dict()
+        historial.extra = self._org_delta
         historial.extra_apply = self._apply_organizer
         return historial
 
-    def _apply_organizer(self, estado: dict) -> None:
-        """Deshacer o rehacer un cambio de carpetas o etiquetas."""
-        self.project.organizer = Organizer.from_dict(estado)
+    def _org_delta(self):
+        """Lo que cambió en las carpetas desde el último paso (de cualquier secuencia)."""
+        delta = self.project.organizer.delta_since(self._org_last)
+        self._org_last = self.project.organizer.to_dict()
+        return delta
+
+    def _apply_organizer(self, lado: dict) -> None:
+        """Deshacer o rehacer un paso: solo se tocan las carpetas de ese paso."""
+        self.project.organizer.patch(lado)
+        self._org_last = self.project.organizer.to_dict()
         self.media_bin.set_organizer(self.project.organizer)
 
     def import_to_bin(self, paths=None) -> int:

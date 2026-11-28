@@ -24,9 +24,12 @@ class History:
         self._states: list[tuple[str, dict, frozenset]] = []
         self._index = -1
         self._limit = limit
-        # Lo que no es de la secuencia pero también se deshace (las carpetas
-        # del panel Proyecto): `extra()` da su estado como dict, `extra_apply`
-        # lo vuelve a poner. Los pone la ventana; sin ellos todo sigue igual.
+        # Lo que no es de la secuencia pero también se deshace (las carpetas del
+        # panel Proyecto). `extra()` da lo que cambió en este paso (un dict
+        # `{"antes": …, "despues": …}` o None) y `extra_apply(lado)` aplica uno
+        # de los dos lados. Solo es el cambio del paso, no el estado completo:
+        # las carpetas son del proyecto y cada secuencia tiene su historial, y
+        # deshacer en una no puede borrar lo que se hizo en otra.
         self.extra = None
         self.extra_apply = None
         self._extras: list = [None]
@@ -34,7 +37,8 @@ class History:
     def reset(self, sequence: Sequence) -> None:
         """Arranca el historial desde este estado, sin nada que deshacer."""
         self._states = [("Inicio", sequence_to_dict(sequence), frozenset())]
-        self._extras = [self._extra_now()]
+        self._extra_now()            # lo pendiente queda como estado de partida
+        self._extras = [None]
         self._index = 0
 
     def push(self, sequence: Sequence, label: str, creates=()) -> None:
@@ -53,7 +57,7 @@ class History:
         creadas = frozenset(creates)
         extra = self._extra_now()
         if self._index >= 0 and snapshot == self._states[self._index][1] and not creadas \
-                and extra == self._extras[self._index]:
+                and extra is None:
             return  # nada cambió de verdad
 
         del self._states[self._index + 1:]
@@ -69,10 +73,10 @@ class History:
     def _extra_now(self):
         return self.extra() if self.extra is not None else None
 
-    def _apply_extra(self) -> None:
-        estado = self._extras[self._index] if self._index < len(self._extras) else None
-        if estado is not None and self.extra_apply is not None:
-            self.extra_apply(estado)
+    def _apply_extra(self, indice: int, lado: str) -> None:
+        delta = self._extras[indice] if 0 <= indice < len(self._extras) else None
+        if delta and self.extra_apply is not None:
+            self.extra_apply(delta[lado])
 
     @property
     def can_undo(self) -> bool:
@@ -103,13 +107,13 @@ class History:
     def undo(self) -> Sequence | None:
         if not self.can_undo:
             return None
+        self._apply_extra(self._index, "antes")
         self._index -= 1
-        self._apply_extra()
         return sequence_from_dict(self._states[self._index][1])
 
     def redo(self) -> Sequence | None:
         if not self.can_redo:
             return None
         self._index += 1
-        self._apply_extra()
+        self._apply_extra(self._index, "despues")
         return sequence_from_dict(self._states[self._index][1])

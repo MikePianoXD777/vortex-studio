@@ -23,6 +23,7 @@ panel nunca decodifica.
 from __future__ import annotations
 
 import unicodedata
+from collections import deque
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -35,6 +36,7 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     QThreadPool,
+    QTimer,
     Signal,
     Slot,
 )
@@ -162,8 +164,21 @@ def _mono(pixels: int) -> QFont:
     return fuente
 
 
+_PLACEHOLDERS: dict[str, QPixmap] = {}
+
+
 def placeholder(kind: str) -> QPixmap:
-    """El cuadro que se ve mientras llega la miniatura, o siempre en un audio."""
+    """El cuadro que se ve mientras llega la miniatura, o siempre en un audio.
+
+    Se dibuja una vez por tipo: con cientos de medios dibujarlo en cada uno
+    costaba más que todo lo demás junto.
+    """
+    if kind not in _PLACEHOLDERS:
+        _PLACEHOLDERS[kind] = _draw_placeholder(kind)
+    return _PLACEHOLDERS[kind]
+
+
+def _draw_placeholder(kind: str) -> QPixmap:
     pixmap = QPixmap(ICON)
     pixmap.fill(QColor(theme.CAMPO))
     painter = QPainter(pixmap)
@@ -545,6 +560,20 @@ class MediaBin(QDockWidget):
         self._sort = (0, True)              # columna y si va ascendente
         self._building = False
         self._view = VIEW_ICONS
+        # Cada medio y carpeta tiene su ítem fijo en las dos vistas; buscar y
+        # navegar solo los esconden o muestran (no reconstruyen nada).
+        self._list_items: dict[Path, QListWidgetItem] = {}
+        self._tree_media: dict[Path, QTreeWidgetItem] = {}
+        self._list_folders: dict[str, QListWidgetItem] = {}
+        self._tree_folders: dict[str, QTreeWidgetItem] = {}
+        self._up_item = None
+        self._plain: dict[Path, str] = {}
+        self._was_filtering = False
+        self._counts = None
+        self._filter_timer = QTimer(self)
+        self._filter_timer.setSingleShot(True)
+        self._filter_timer.setInterval(150)
+        self._filter_timer.timeout.connect(self._apply_filter_now)
         self.confirm_delete = self._ask_delete    # las pruebas lo cambian
 
         # --- pestañas ---
@@ -572,13 +601,13 @@ class MediaBin(QDockWidget):
         self.search.setClearButtonEnabled(True)
         self.search.addAction(make_icon("buscar", theme.MUY_TENUE, 14),
                               QLineEdit.LeadingPosition)
-        self.search.textChanged.connect(self._apply_filter)
+        self.search.textChanged.connect(self._filter_later)
 
         # El filtro por tipo sigue existiendo, escondido: las pestañas lo
         # mueven, y Video e Imágenes se pueden seguir pidiendo por código.
         self.kind = QComboBox()
         self.kind.addItems(KINDS)
-        self.kind.currentTextChanged.connect(self._apply_filter)
+        self.kind.currentTextChanged.connect(self._apply_filter_now)
         self.kind.currentTextChanged.connect(self._sync_tabs)
         self.kind.hide()
 
@@ -813,13 +842,22 @@ class MediaBin(QDockWidget):
         return sorted(self._library.values(), key=lambda i: Path(i.path).name.lower())
 
     def _rebuild(self) -> None:
+        """Reconstruye las dos vistas (cambió la biblioteca, las carpetas o el orden)."""
+        self._filter_timer.stop()
         elegidas = set(self.selected_paths())
         self._building = True
+        self.list.setUpdatesEnabled(False)
+        self.tree.setUpdatesEnabled(False)
         try:
+            self._plain = {Path(i.path): _plain(Path(i.path).name)
+                           for i in self._library.values()}
             self._fill_icons(elegidas)
             self._fill_tree(elegidas)
+            self._visibility()
         finally:
             self._building = False
+            self.list.setUpdatesEnabled(True)
+            self.tree.setUpdatesEnabled(True)
         self._rebuild_crumbs()
         self._update_count()
         self.list.viewport().update()
@@ -833,31 +871,98 @@ class MediaBin(QDockWidget):
     def _matches(self, info) -> bool:
         texto = _plain(self.search.text().strip())
         clase = KINDS.get(self.kind.currentText())
-        return (not texto or texto in _plain(Path(info.path).name)) and \
+        return (not texto or texto in self._plain.get(Path(info.path), "")) and \
             (clase is None or info.kind == clase)
 
     def _matching(self) -> list:
-        return [i for i in self._sorted_media() if self._matches(i)]
+        texto = _plain(self.search.text().strip())
+        clase = KINDS.get(self.kind.currentText())
+        return [i for i in self._sorted_media()
+                if (not texto or texto in self._plain.get(Path(i.path), ""))
+                and (clase is None or i.kind == clase)]
+
+    def _filter_later(self, *_) -> None:
+        """Cada tecla espera 150 ms: escribir rápido no hace trabajo de más."""
+        self._filter_timer.start()
+
+    def _flush_filter(self) -> None:
+        if self._filter_timer.isActive():
+            self._apply_filter_now()
+
+    def _apply_filter_now(self, *_) -> None:
+        self._filter_timer.stop()
+        antes = self._was_filtering
+        self.list.setUpdatesEnabled(False)
+        self.tree.setUpdatesEnabled(False)
+        try:
+            self._visibility()
+        finally:
+            self.list.setUpdatesEnabled(True)
+            self.tree.setUpdatesEnabled(True)
+        if self._filtering() != antes:
+            self._rebuild_crumbs()
+        self._update_count()
+        self.list.viewport().update()
+
+    def _visibility(self) -> None:
+        """Muestra u oculta los ítems según la búsqueda, el tipo y la carpeta actual."""
+        org = self.organizer
+        plano = self._filtering()
+        coinciden = {Path(i.path) for i in self._matching()} if plano else None
+        # Vista de íconos.
+        for path, item in self._list_items.items():
+            if plano:
+                item.setHidden(path not in coinciden)
+            else:
+                item.setHidden(org.folder_of(path) != self._folder)
+        for ident, item in self._list_folders.items():
+            carpeta = org.folders.get(ident)
+            item.setHidden(plano or carpeta is None or carpeta.parent != self._folder)
+        if self._up_item is not None:
+            self._up_item.setHidden(plano)
+        # Vista de lista: carpetas sin coincidencias se esconden y se abren.
+        con_coincidencia: set[str] = set()
+        for path, item in self._tree_media.items():
+            visible = not plano or path in coinciden
+            item.setHidden(not visible)
+            if visible and plano:
+                ident = org.folder_of(path)
+                while ident and ident in org.folders and ident not in con_coincidencia:
+                    con_coincidencia.add(ident)
+                    ident = org.folders[ident].parent
+        building, self._building = self._building, True
+        try:
+            for ident, item in self._tree_folders.items():
+                item.setHidden(plano and ident not in con_coincidencia)
+                item.setExpanded(ident in con_coincidencia if plano else ident in self._expanded)
+        finally:
+            self._building = building
+        self._was_filtering = plano
 
     # -- íconos --
 
     def _fill_icons(self, elegidas: set) -> None:
         self.list.clear()
+        self._list_items, self._list_folders, self._up_item = {}, {}, None
         org = self.organizer
-        if self._filtering():
-            for info in self._matching():
-                self._add(info, Path(info.path) in elegidas)
-            return
-        if self._folder:
-            padre = org.folders[self._folder].parent if self._folder in org.folders else ROOT
-            self._add_folder_item(_FolderUp(padre))
-        for carpeta in org.children(self._folder):
-            self._add_folder_item(carpeta)
+        for carpeta in sorted(org.folders.values(), key=lambda f: f.name.lower()):
+            self._list_folders[carpeta.id] = self._add_folder_item(carpeta)
         for info in self._sorted_media():
-            if org.folder_of(info.path) == self._folder:
-                self._add(info, Path(info.path) in elegidas)
+            self._add(info, Path(info.path) in elegidas)
+        self._sync_up_item()
 
-    def _add_folder_item(self, carpeta) -> None:
+    def _sync_up_item(self) -> None:
+        """El «..» existe solo dentro de una carpeta, y apunta al padre de la actual."""
+        carpeta = self.organizer.folders.get(self._folder)
+        if carpeta is None and self._up_item is not None:
+            self.list.takeItem(self.list.row(self._up_item))
+            self._up_item = None
+        elif carpeta is not None:
+            if self._up_item is None:
+                self._up_item = self._add_folder_item(_FolderUp(carpeta.parent), al_inicio=True)
+            self._up_item.setData(FOLDER_ROLE, carpeta.parent)
+
+    def _add_folder_item(self, carpeta, al_inicio: bool = False) -> QListWidgetItem:
         arriba = isinstance(carpeta, _FolderUp)
         item = QListWidgetItem("..  Subir" if arriba else carpeta.name)
         item.setData(KIND_ROLE, KIND_FOLDER)
@@ -873,12 +978,23 @@ class MediaBin(QDockWidget):
             item.setFlags(item.flags() & ~Qt.ItemIsEditable & ~Qt.ItemIsSelectable)
             item.setToolTip("Subir a la carpeta de arriba (también recibe lo que sueltes aquí)")
         item.setSizeHint(self.list.gridSize())
-        self.list.addItem(item)
+        if al_inicio:
+            self.list.insertItem(0, item)
+        else:
+            self.list.addItem(item)
+        return item
 
     def _folder_count(self, folder_id: str) -> int:
         org = self.organizer
-        return len(org.children(folder_id)) + sum(
-            1 for i in self._library.values() if org.folder_of(i.path) == folder_id)
+        if self._counts is None or self._counts[0] is not org:
+            cuenta: dict[str, int] = {}
+            for carpeta in org.folders.values():
+                cuenta[carpeta.parent] = cuenta.get(carpeta.parent, 0) + 1
+            for info in self._library.values():
+                dentro = org.folder_of(info.path)
+                cuenta[dentro] = cuenta.get(dentro, 0) + 1
+            self._counts = (org, cuenta)
+        return self._counts[1].get(folder_id, 0)
 
     def _add(self, info, selected: bool) -> None:
         path = Path(info.path)
@@ -892,9 +1008,10 @@ class MediaBin(QDockWidget):
         item.setSizeHint(self.list.gridSize())
         imagen = self._thumbs.get(path)
         item.setIcon(QIcon(QPixmap.fromImage(imagen)) if imagen is not None
-                     else QIcon(placeholder(info.kind)))
+                     else _placeholder_icon(info.kind))
         item.setData(THUMB_ROLE, imagen is not None)
         self.list.addItem(item)
+        self._list_items[path] = item
         item.setSelected(selected)
         if imagen is None and info.kind != AUDIO and path not in self._working \
                 and path.exists():
@@ -917,30 +1034,26 @@ class MediaBin(QDockWidget):
 
     def _fill_tree(self, elegidas: set) -> None:
         self.tree.clear()
+        self._tree_media, self._tree_folders = {}, {}
         org = self.organizer
-        plano = self._filtering()
-        coinciden = {Path(i.path) for i in self._matching()}
         por_carpeta: dict[str, list] = {}
         for info in sorted(self._library.values(), key=self._sort_key, reverse=not self._sort[1]):
-            if Path(info.path) in coinciden:
-                por_carpeta.setdefault(org.folder_of(info.path), []).append(info)
-
-        def tiene(carpeta_id: str) -> bool:
-            return bool(por_carpeta.get(carpeta_id)) or any(
-                tiene(h.id) for h in org.children(carpeta_id))
+            por_carpeta.setdefault(org.folder_of(info.path), []).append(info)
 
         def llenar(padre_item, carpeta_id: str) -> None:
-            carpetas = [c for c in org.children(carpeta_id) if not plano or tiene(c.id)]
+            destino = padre_item or self.tree.invisibleRootItem()
+            carpetas = list(org.children(carpeta_id))
             if self._sort[0] == 0 and not self._sort[1]:
                 carpetas.reverse()
             for carpeta in carpetas:
                 item = self._tree_folder_item(carpeta)
-                (padre_item or self.tree.invisibleRootItem()).addChild(item)
+                destino.addChild(item)
+                self._tree_folders[carpeta.id] = item
                 llenar(item, carpeta.id)
-                item.setExpanded(plano or carpeta.id in self._expanded)
             for info in por_carpeta.get(carpeta_id, []):
                 item = self._tree_media_item(info)
-                (padre_item or self.tree.invisibleRootItem()).addChild(item)
+                destino.addChild(item)
+                self._tree_media[Path(info.path)] = item
                 if Path(info.path) in elegidas:
                     item.setSelected(True)
 
@@ -979,7 +1092,7 @@ class MediaBin(QDockWidget):
         self._tree_label_cell(item, etiqueta)
         imagen = self._thumbs.get(path)
         item.setIcon(0, QIcon(QPixmap.fromImage(imagen)) if imagen is not None
-                     else QIcon(placeholder(info.kind)))
+                     else _placeholder_icon(info.kind))
         return item
 
     def _tree_toggled(self, item, abierto: bool) -> None:
@@ -1026,23 +1139,22 @@ class MediaBin(QDockWidget):
         icono = QIcon(QPixmap.fromImage(imagen))
         self._building = True
         try:
-            for i in range(self.list.count()):
-                item = self.list.item(i)
-                if item.data(PATH_ROLE) and Path(item.data(PATH_ROLE)) == path:
-                    item.setIcon(icono)
-                    item.setData(THUMB_ROLE, True)
-            for item in self._tree_items():
-                if item.data(0, PATH_ROLE) and Path(item.data(0, PATH_ROLE)) == path:
-                    item.setIcon(0, icono)
+            item = self._list_items.get(path)
+            if item is not None:
+                item.setIcon(icono)
+                item.setData(THUMB_ROLE, True)
+            fila = self._tree_media.get(path)
+            if fila is not None:
+                fila.setIcon(0, icono)
         finally:
             self._building = False
 
     def _tree_items(self):
-        pendientes = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+        pendientes = deque(self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount()))
         while pendientes:
-            item = pendientes.pop(0)
+            item = pendientes.popleft()
             yield item
-            pendientes[:0] = [item.child(i) for i in range(item.childCount())]
+            pendientes.extendleft(reversed([item.child(i) for i in range(item.childCount())]))
 
     def wait_thumbnails(self, timeout_ms: int = 30000) -> bool:
         """Solo para las pruebas."""
@@ -1089,7 +1201,9 @@ class MediaBin(QDockWidget):
 
     def open_folder(self, folder_id: str) -> None:
         self._folder = folder_id if folder_id in self.organizer.folders else ROOT
-        self._rebuild()
+        self._sync_up_item()
+        self._apply_filter_now()
+        self._rebuild_crumbs()
 
     def _rebuild_crumbs(self) -> None:
         while self._crumb_row.count():
@@ -1315,8 +1429,11 @@ class MediaBin(QDockWidget):
                 for c in sorted(self.organizer.folders.values(),
                                 key=lambda c: " ".join(x.name.lower()
                                                        for x in self.organizer.path_of(c.id)))]
+            prohibidos = set(carpetas)
+            for ident in carpetas:
+                prohibidos |= self.organizer.descendants(ident)
             for nombre, destino in destinos:
-                if destino in carpetas:
+                if destino in prohibidos:
                     continue
                 mover.addAction(nombre).triggered.connect(
                     lambda _=False, d=destino: self._dropped(d, [str(r) for r in rutas], carpetas))
@@ -1329,23 +1446,20 @@ class MediaBin(QDockWidget):
 
     # --- buscar -----------------------------------------------------------
 
-    def _apply_filter(self, *_):
-        self._rebuild()
-
     def visible_paths(self) -> list[Path]:
+        self._flush_filter()
         if self._view == VIEW_LIST:
-            return [Path(i.data(0, PATH_ROLE)) for i in self._tree_items()
-                    if i.data(0, PATH_ROLE)]
+            return [p for p, i in self._tree_media.items() if not i.isHidden()]
         return [Path(self.list.item(i).data(PATH_ROLE)) for i in range(self.list.count())
                 if self.list.item(i).data(PATH_ROLE) and not self.list.item(i).isHidden()]
 
     def folder_names(self) -> list[str]:
         """Los nombres de las carpetas que se ven ahora en la vista de íconos."""
-        return [self.list.item(i).text() for i in range(self.list.count())
-                if self.list.item(i).data(KIND_ROLE) == KIND_FOLDER
-                and not self.list.item(i).data(UP_ROLE)]
+        self._flush_filter()
+        return [i.text() for i in self._list_folders.values() if not i.isHidden()]
 
     def _update_count(self) -> None:
+        self._counts = None
         total = len(self._library)
         visibles = len(self._matching())
         if total == 0:
@@ -1373,6 +1487,15 @@ class MediaBin(QDockWidget):
                  if self.list.item(i).data(PATH_ROLE)
                  and Path(self.list.item(i).data(PATH_ROLE)) in {Path(p) for p in paths}]
         return self.list.mimeData(items)
+
+
+_PLACEHOLDER_ICONS: dict[str, QIcon] = {}
+
+
+def _placeholder_icon(kind: str) -> QIcon:
+    if kind not in _PLACEHOLDER_ICONS:
+        _PLACEHOLDER_ICONS[kind] = QIcon(placeholder(kind))
+    return _PLACEHOLDER_ICONS[kind]
 
 
 class _FolderUp:

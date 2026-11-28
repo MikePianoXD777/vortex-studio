@@ -193,3 +193,84 @@ def test_el_menu_ventana_lista_los_espacios(config_propia, ventana):
     ventana.workspaces.apply("Audio")
     marcadas = [a.text() for a in ventana.workspaces.actions if a.isChecked()]
     assert marcadas == ["Audio"]
+
+
+# --- correcciones de la revisión ---------------------------------------------
+
+@pytest.mark.parametrize("orden", [
+    ["", "Color"], ["Color", "Color"], [3, None, {}], "no es lista", {"a": 1}, [],
+    ["  Color "], ["Edición", ""],
+])
+def test_un_orden_danado_no_borra_los_de_fabrica(config_propia, ventana, orden):
+    from vortex_studio.ui.settings import save_settings
+    from vortex_studio.ui.workspaces import Workspaces
+
+    save_settings({"espacios": {"orden": orden, "actual": "Color", "guardados": {}}})
+    w = Workspaces(ventana)
+    assert set(FACTORY) <= set(w.names) and len(w.names) == len(set(w.names))
+
+
+def test_un_orden_sano_se_respeta(config_propia, ventana):
+    from vortex_studio.ui.settings import save_settings
+    from vortex_studio.ui.workspaces import Workspaces
+
+    save_settings({"espacios": {"orden": ["Montaje", "Color"], "actual": "Color",
+                                "guardados": {}}})
+    assert Workspaces(ventana).names == ["Montaje", "Color"]
+
+
+def test_restaurar_los_de_fabrica_en_editar(config_propia, ventana):
+    from vortex_studio.ui.workspaces import EditDialog
+
+    w = ventana.workspaces
+    w.apply("Color")
+    ventana.mixer_panel.show()
+    w.save_current()
+    w.save_as("Mío")
+    w.edit([("Edición", "Edición"), ("Mío", "Mío")])            # borra cinco de fábrica
+    assert "Color" not in w.names
+    d = EditDialog(ventana, w.names)
+    d.restore_factory()
+    assert d.names() == list(FACTORY) + ["Mío"]
+    w.edit(d.result_rows(), d.restore_requested)
+    assert w.names == list(FACTORY) + ["Mío"]
+    assert "Color" not in w._saved and "Mío" in w._saved        # lo guardado de Color se olvidó
+    w.apply("Color")
+    assert ventana.mixer_panel.isHidden()
+
+
+def test_apply_con_estado_guardado_tambien_pone_la_pagina(config_propia, ventana):
+    w = ventana.workspaces
+    w.apply("Color")
+    w.save_current()
+    ventana.panel.show_page(ventana.clip_panel)
+    w.apply("Edición")
+    w.apply("Color")                                            # ahora con estado guardado
+    assert ventana.panel.current_is(ventana.color_panel)
+
+
+def test_ajustes_ilegibles_se_respaldan_y_se_escribe_atomico(config_propia, tmp_path):
+    from vortex_studio.ui import settings
+
+    ruta = settings.settings_path()
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text("{esto no es json", encoding="utf-8")
+    settings.save_settings({"proxies": True})
+    assert (ruta.parent / "ajustes.json.dañado").read_text(encoding="utf-8") == "{esto no es json"
+    assert json.loads(ruta.read_text(encoding="utf-8")) == {"proxies": True}
+    assert not (ruta.parent / "ajustes.json.tmp").exists()
+    settings.save_settings({"otro": 1})                         # uno sano no se respalda otra vez
+    (ruta.parent / "ajustes.json.dañado").unlink()
+    settings.save_settings({"mas": 2})
+    assert not (ruta.parent / "ajustes.json.dañado").exists()
+    assert settings.load_settings() == {"proxies": True, "otro": 1, "mas": 2}
+
+
+def test_ajustes_con_otra_forma_tambien_se_respaldan(config_propia):
+    from vortex_studio.ui import settings
+
+    ruta = settings.settings_path()
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text("[1, 2]", encoding="utf-8")
+    settings.save_settings({"a": 1})
+    assert (ruta.parent / "ajustes.json.dañado").exists()

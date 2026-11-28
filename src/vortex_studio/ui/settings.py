@@ -8,6 +8,8 @@ laptop y sin ellos en la de escritorio.
 from __future__ import annotations
 
 import json
+import os
+import shutil
 
 from vortex_studio.ui.shortcuts import config_dir
 
@@ -16,20 +18,42 @@ def settings_path():
     return config_dir() / "ajustes.json"
 
 
-def load_settings() -> dict:
+def _read() -> tuple[dict, bool]:
+    """Lo guardado y si se pudo leer bien. Sin archivo todavía es «bien» y vacío."""
     try:
-        datos = json.loads(settings_path().read_text(encoding="utf-8"))
-        return datos if isinstance(datos, dict) else {}
-    except (OSError, ValueError):
-        return {}
+        texto = settings_path().read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}, True
+    except OSError:
+        return {}, False
+    try:
+        datos = json.loads(texto)
+    except ValueError:
+        return {}, False
+    return (datos, True) if isinstance(datos, dict) else ({}, False)
+
+
+def load_settings() -> dict:
+    return _read()[0]
 
 
 def save_settings(cambios: dict) -> None:
-    datos = load_settings()
-    datos.update(cambios)
+    datos, bien = _read()
     ruta = settings_path()
+    if not bien and ruta.exists():
+        # Un archivo que no se pudo leer se respalda antes de escribir encima:
+        # puede tener algo que arreglar a mano.
+        try:
+            shutil.copy2(ruta, ruta.with_name(ruta.name + ".dañado"))
+        except OSError:
+            pass
+    datos.update(cambios)
     try:
         ruta.parent.mkdir(parents=True, exist_ok=True)
-        ruta.write_text(json.dumps(datos, indent=2, ensure_ascii=False), encoding="utf-8")
+        # Atómico: se escribe a un temporal y se pone en su lugar de un jalón,
+        # así un corte a media escritura no deja el archivo cortado.
+        temporal = ruta.with_name(ruta.name + ".tmp")
+        temporal.write_text(json.dumps(datos, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(temporal, ruta)
     except OSError:
         pass        # sin permiso de escritura, el ajuste vale solo esta sesión
