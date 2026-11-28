@@ -393,6 +393,7 @@ def sequence_to_dict(sequence: Sequence, base: Path | None = None) -> dict:
                 "volume_db": track.volume_db,
                 "pan": track.pan,
                 "height": track.height,
+                "custom_name": track.custom_name,
                 "clips": [item_to_dict(c, base) for c in track.clips],
             }
             for track in sequence.tracks
@@ -442,6 +443,7 @@ def sequence_from_dict(data: dict, base: Path | None = None) -> Sequence:
             volume_db=_number(track.get("volume_db"), 0.0, -120.0, 6.0),
             pan=_number(track.get("pan"), 0.0, -1.0, 1.0),
             height=int(_number(track.get("height"), 40, 20, 240)),
+            custom_name=bool(track.get("custom_name", False)),
         ))
     for pista in pistas:
         pista.clips.sort(key=lambda c: c.start)

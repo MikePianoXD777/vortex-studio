@@ -2383,7 +2383,8 @@ class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, QMainWindow):
                 trabajo = FrameJob.make(
                     id(clip), Path(f"secuencia-{clip.sequence_id}-{firma}-{angulo}"),
                     clip.source_time(inside(clip, t)), vista.color, None,
-                    nested=(datos, firma, clip.sequence_id, medios, angulo))
+                    nested=(datos, firma, clip.sequence_id, medios, angulo),
+                    scale=self.preview_scale())
                 plan.append((clip, trabajo, peso))
                 continue
             vista = animate.view(clip, local_in(clip, t))
@@ -3637,7 +3638,10 @@ class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, QMainWindow):
             vista = multicam.angle_view(hija, angulo) if angulo is not None else hija
             render = renders[(ident, angulo)] = SequenceRenderer(vista, dict(medios),
                                                                  resolve=secuencias.get)
-        imagen = render.compose(job.time, hija.width, hija.height)
+        # La resolución de reproducción también vale aquí: se compone chico.
+        escala = max(1, job.scale)
+        imagen = render.compose(job.time, max(2, hija.width // escala),
+                                max(2, hija.height // escala))
         return color_frame(image_to_rgb_frame(imagen), job.adjust, procesador)
 
     def new_sequence(self):
@@ -4185,6 +4189,7 @@ class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, QMainWindow):
         self.preview.set_overlays(overlays_at(self.sequence, t, self._image_for))
         self.preview.set_titles(titles_at(self.sequence, t))
         if not self.scopes.isHidden():
+            self.scopes.set_reduced(self.preview_scale() > 1)
             self.scopes.submit(self.scope_image())
 
     def _refresh(self) -> None:
@@ -4529,6 +4534,7 @@ class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, QMainWindow):
         self._clear_autosave()
         versions.release(self._path, self._session)
         self._close_sources()
+        self.timeline.thumbs.shutdown()
         self.frames.close()
         super().closeEvent(event)
 

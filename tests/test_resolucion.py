@@ -162,3 +162,26 @@ def test_la_exportacion_no_usa_la_escala(ventana, media):
 
 def test_el_modulo_expone_las_opciones():
     assert [t for t, _ in resolucion.RESOLUCIONES] == ["Completa", "1/2", "1/4", "1/8"]
+
+
+def test_la_escala_tambien_vale_para_secuencias_anidadas(ventana, media):
+    from vortex_studio.model.project import NestedClip
+    ventana._place_video(media["gris"])
+    clip = ventana.sequence.video_tracks()[-1].clips[0]
+    ventana.timeline.select(clip)
+    anidada = ventana.nest_selection()
+    assert isinstance(anidada, NestedClip)
+    ventana.set_preview_resolution(2, 2)
+    ventana._seek(0.5)
+    trabajos = [t for _, t, _ in ventana._jobs_at(0.5) if t is not None]
+    assert trabajos and trabajos[0].nested is not None and trabajos[0].scale == 2
+    # Se pide por el servidor, que es quien corre `_nested_frame_job` en su hilo.
+    ventana.frames.wait_for(trabajos)
+    reducido = ventana.frames.get(trabajos[0])
+    ventana.set_preview_resolution(1, 1)
+    completos = [t for _, t, _ in ventana._jobs_at(0.5) if t is not None]
+    ventana.frames.wait_for(completos)
+    completo = ventana.frames.get(completos[0])
+    assert reducido is not None and completo is not None
+    assert reducido.width == completo.width // 2
+    ventana.set_preview_resolution(1, 1)

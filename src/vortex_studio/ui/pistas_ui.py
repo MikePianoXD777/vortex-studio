@@ -151,6 +151,7 @@ class TracksMixin:
         if not nombre or nombre == track.name:
             return False
         track.name = nombre[:24]
+        track.custom_name = True
         self._commit("Renombrar pista")
         return True
 

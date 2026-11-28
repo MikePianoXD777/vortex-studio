@@ -298,9 +298,31 @@ def test_atajos_de_alto_sin_choques():
         for clave in ("ver.pistas_video_mas", "ver.pistas_video_menos",
                       "ver.pistas_audio_mas", "ver.pistas_audio_menos"):
             tecla = mapa[clave]
-            assert tecla and "Alt" not in tecla
+            assert tecla and not ("Ctrl" in tecla and "Alt" in tecla)
         usadas = [t.lower() for t in mapa.values() if t]
         assert len(usadas) == len(set(usadas))
+
+
+def test_las_teclas_de_alto_disparan_de_verdad(ventana):
+    """Con eventos de teclado reales (QTest), no solo con `trigger()`.
+
+    Mayús+= no sirve: Qt recibe Shift+Plus y el atajo nunca disparaba.
+    """
+    from PySide6.QtTest import QTest
+
+    def alto(tipo):
+        pistas_ = ventana.sequence.video_tracks() if tipo == "v" else ventana.sequence.audio_tracks()
+        return pistas_[0].height
+
+    for tipo, tecla, mods, esperado in [
+            ("v", Qt.Key_Equal, Qt.ControlModifier, 56),
+            ("v", Qt.Key_Minus, Qt.ControlModifier, 40),
+            ("a", Qt.Key_Equal, Qt.AltModifier, 56),
+            ("a", Qt.Key_Minus, Qt.AltModifier, 40)]:
+        QTest.keyClick(ventana, tecla, mods)
+        assert alto(tipo) == esperado, (tipo, tecla, mods)
+    # y cada una mueve solo lo suyo
+    assert {t.height for t in ventana.sequence.tracks} == {40}
 
 
 def test_atajos_agrandan_video_y_audio_por_separado(ventana):
@@ -470,3 +492,107 @@ def test_modo_de_miniaturas_se_recuerda(ventana):
     ventana.timeline.set_thumb_mode(THUMB_ENDS)
     assert load_settings()["miniaturas"] == THUMB_ENDS
     ventana.timeline.set_thumb_mode(THUMB_CONT)
+
+
+# --- correcciones de la revisión --------------------------------------------------------
+
+def test_un_nombre_de_fabrica_puesto_a_mano_no_se_renumera():
+    seq = Sequence.default()
+    v1 = seq.track_named("V1")
+    v1.name, v1.custom_name = "V2", True          # el usuario lo llamó «V2» a propósito
+    pistas.add_track(seq, "video", pistas.FIRST)
+    assert v1.name == "V2"
+    otra = [t for t in seq.video_tracks() if t is not v1 and t.name == "V2"]
+    assert len(otra) <= 1
+
+
+def test_custom_name_se_guarda_y_los_proyectos_viejos_abren():
+    seq = Sequence.default()
+    seq.tracks[1].custom_name = True
+    vuelta = sequence_from_dict(json.loads(json.dumps(sequence_to_dict(seq))))
+    assert vuelta.tracks[1].custom_name and not vuelta.tracks[2].custom_name
+    datos = sequence_to_dict(Sequence.default())
+    for t in datos["tracks"]:
+        t.pop("custom_name")
+    assert not any(t.custom_name for t in sequence_from_dict(datos).tracks)
+
+
+def test_renombrar_marca_el_nombre_como_propio(ventana):
+    pista = ventana.sequence.video_tracks()[-1]
+    assert ventana.rename_track(pista, "V9")
+    assert pista.custom_name
+    ventana.add_track("video", pistas.FIRST)
+    assert "V9" in [t.name for t in ventana.sequence.tracks]
+
+
+def test_clamp_height_con_nan_e_inf():
+    assert pistas.clamp_height(float("nan")) == pistas.HEIGHT_DEFAULT
+    assert pistas.clamp_height(float("inf")) == pistas.HEIGHT_DEFAULT
+    assert pistas.clamp_height(float("-inf")) == pistas.HEIGHT_DEFAULT
+    assert pistas.clamp_height(None) == pistas.HEIGHT_DEFAULT
+
+
+def test_la_cuenta_de_bytes_del_cache_no_se_duplica(qapp, media):
+    cache = ThumbCache()
+    cache.get(media["mudo"], 1.0)
+    assert cache.wait()
+    qapp.processEvents()
+    un_cuadro = cache.cached_bytes
+    assert un_cuadro > 0
+    # Guardar la misma clave otra vez reemplaza: no suma dos veces.
+    clave = cache.key(media["mudo"], 1.0)
+    img = cache._cache[clave]
+    cache._store(clave, img)
+    cache._store(clave, img)
+    assert cache.cached_bytes == un_cuadro
+
+
+def test_una_clave_en_vuelo_no_se_vuelve_a_encolar(qapp, media):
+    cache = ThumbCache()
+    clave = cache.key(media["mudo"], 2.0)
+    cache._inflight.add(clave)                  # el hilo la está sacando ahora
+    cache.get(media["mudo"], 2.0)
+    assert clave not in cache._pending
+    cache._inflight.discard(clave)
+    cache.wait()
+
+
+def test_shutdown_vacia_lo_pendiente_y_cierra_rapido(qapp, media):
+    import time
+    cache = ThumbCache(max_pending=64)
+    for i in range(48):
+        cache.get(media["mudo"], i * 0.5)
+    t0 = time.monotonic()
+    cache.shutdown()
+    dt = time.monotonic() - t0
+    assert not cache._pending
+    assert dt < 0.8, dt
+    print(f"cierre con 48 pendientes: {dt * 1000:.0f} ms")
+
+
+def test_cerrar_la_ventana_apaga_las_miniaturas(qapp):
+    from vortex_studio.ui import MainWindow
+    w = MainWindow()
+    llamadas = []
+    original = w.timeline.thumbs.shutdown
+    w.timeline.thumbs.shutdown = lambda *a, **k: (llamadas.append(1), original(*a, **k))
+    w._dirty = False
+    w.close()
+    qapp.processEvents()
+    w.deleteLater()
+    qapp.processEvents()
+    assert llamadas
+
+
+def test_scopes_avisan_vista_reducida(ventana, media):
+    from vortex_studio.ui.resolucion import save_scales
+    ventana._place_video(media["mudo"])
+    ventana.scopes.show()
+    ventana.set_preview_resolution(4, 1)
+    ventana._playing = True
+    ventana._render(0.5)
+    assert "reducida" in ventana.scopes.windowTitle()
+    ventana._playing = False
+    ventana._render(0.5)
+    assert ventana.scopes.windowTitle() == "Scopes"
+    save_scales(1, 1)

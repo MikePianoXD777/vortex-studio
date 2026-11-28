@@ -260,6 +260,9 @@ class Track:
     # proyectos viejos no traen el campo); de 20 se ve minimizada y desde 56
     # los clips muestran miniaturas de video y la onda grande de audio.
     height: int = 40
+    # El usuario le puso nombre a mano: la renumeración (V1, V2…) no lo toca,
+    # aunque se parezca a un nombre de fábrica.
+    custom_name: bool = False
 
     @property
     def duration(self) -> float:

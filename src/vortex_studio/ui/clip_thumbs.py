@@ -93,6 +93,7 @@ class ThumbCache(QObject):
         self._cache: OrderedDict[tuple, QImage | None] = OrderedDict()
         self._bytes = 0
         self._pending: deque[tuple] = deque()
+        self._inflight: set[tuple] = set()     # la que el hilo está sacando ahora
         self._running = False
         self.extracted = 0                  # cuántas se sacaron (para las pruebas)
         self.threads: set[int] = set()
@@ -112,7 +113,7 @@ class ThumbCache(QObject):
             if clave in self._cache:
                 self._cache.move_to_end(clave)
                 return self._cache[clave]
-            if clave not in self._pending:
+            if clave not in self._pending and clave not in self._inflight:
                 if len(self._pending) >= self.max_pending:
                     self._pending.popleft()     # lo más viejo ya no se ve: se vuelve a pedir si hace falta
                 self._pending.append(clave)
@@ -128,14 +129,19 @@ class ThumbCache(QObject):
                     self._running = False
                     return
                 clave = self._pending.pop()     # lo último pedido es lo que se ve ahora
+                self._inflight.add(clave)
             imagen = extract(Path(clave[0]), clave[1])
             with self._lock:
                 self.extracted += 1
                 self.threads.add(threading.get_ident())
+                self._inflight.discard(clave)
                 self._store(clave, imagen)
             self._done.emit()
 
     def _store(self, clave: tuple, imagen: QImage | None) -> None:
+        anterior = self._cache.get(clave)
+        if anterior is not None:
+            self._bytes -= anterior.sizeInBytes()       # reemplazar no suma dos veces
         self._cache[clave] = imagen
         self._cache.move_to_end(clave)
         if imagen is not None:
@@ -149,6 +155,13 @@ class ThumbCache(QObject):
     def cached_bytes(self) -> int:
         with self._lock:
             return self._bytes
+
+    def shutdown(self, timeout: float = 0.5) -> None:
+        """Para cerrar la ventana: vacía lo pendiente y espera, a lo más `timeout` s,
+        a la miniatura que el hilo tenga a medias. Lo que no llegó se pierde y ya."""
+        with self._lock:
+            self._pending.clear()
+        self._pool.waitForDone(int(timeout * 1000))
 
     def clear(self) -> None:
         with self._lock:

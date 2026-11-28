@@ -12,6 +12,7 @@ renombró no se tocan.
 
 from __future__ import annotations
 
+import math
 import re
 
 from vortex_studio.model.project import Sequence, Track
@@ -33,7 +34,14 @@ _DEFAULT_NAME = re.compile(r"^[VAT]\d+$")
 
 
 def clamp_height(valor) -> int:
-    return int(max(HEIGHT_MIN, min(HEIGHT_MAX, round(float(valor)))))
+    """El alto dentro de los topes; algo que no es un número finito cae al de fábrica."""
+    try:
+        valor = float(valor)
+    except (TypeError, ValueError):
+        return HEIGHT_DEFAULT
+    if not math.isfinite(valor):
+        return HEIGHT_DEFAULT
+    return int(max(HEIGHT_MIN, min(HEIGHT_MAX, round(valor))))
 
 
 # --- numeración -----------------------------------------------------------
@@ -47,7 +55,7 @@ def renumber(sequence: Sequence) -> None:
     """Vuelve a poner V1, V2… A1, A2… solo a las pistas con nombre de fábrica."""
     for kind, letra in PREFIX.items():
         for numero, pista in enumerate(_in_number_order(sequence, kind), start=1):
-            if _DEFAULT_NAME.match(pista.name or ""):
+            if not pista.custom_name and _DEFAULT_NAME.match(pista.name or ""):
                 pista.name = f"{letra}{numero}"
 
 
