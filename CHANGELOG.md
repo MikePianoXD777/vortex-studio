@@ -37,6 +37,16 @@ proyectos `.vortex` abren igual y los atajos de antes siguen a un clic.
 - **Los atajos de Premiere de fábrica.** El diálogo de atajos tiene
   **Distribución → Vortex clásico** para volver a los de antes.
 
+### Espacios y proyecto
+
+- **Espacios de trabajo como en Premiere:** Edición, Color, Audio, Efectos,
+  Gráficos y Montaje, con `Alt+Shift+1` a `6` o desde la barra de arriba.
+  Acomoda los paneles a tu gusto y guárdalo en el espacio, o como uno nuevo;
+  «Restaurar los de fábrica» los regresa como venían.
+- **Carpetas en el panel Proyecto** (`Ctrl+B`), con búsqueda al instante y
+  «Mover a». Fluido aunque tengas cientos de medios, y deshacer va paso por
+  paso.
+
 ### Efectos y color
 
 - **Controles de efectos** como en Premiere: cada propiedad con su

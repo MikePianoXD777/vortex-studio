@@ -36,6 +36,16 @@ by muscle memory: the same keys, the same tools and the same panels. Your
 - **Premiere's shortcuts by default.** The shortcuts dialog has
   **Layout → Vortex classic** to go back to the old ones.
 
+### Workspaces and project
+
+- **Workspaces like Premiere's:** Editing, Color, Audio, Effects, Graphics
+  and Assembly, with `Alt+Shift+1` to `6` or from the top bar. Arrange the
+  panels your way and save them to the workspace, or as a new one; "Restore
+  the defaults" brings them back as they came.
+- **Folders in the Project panel** (`Ctrl+B`), with instant search and
+  "Move to". Smooth even with hundreds of media, and undo goes one step at a
+  time.
+
 ### Effects and color
 
 - **Effect Controls** like Premiere's: every property with its stopwatch and

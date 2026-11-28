@@ -287,6 +287,8 @@ classic** brings them back in one click.
 | `Ctrl+I` | Import video, audio or image |
 | `Ctrl+M` | Export media |
 | `Ctrl+Shift+E` | Export the current frame to PNG |
+| `Ctrl+B` | New folder in the Project panel |
+| `Alt+Shift+1` … `6` | Workspace: Editing, Color, Audio, Effects, Graphics, Assembly |
 
 | Tools | |
 |---|---|

@@ -230,6 +230,8 @@ Vortex clásico** los regresa con un clic.
 | `Ctrl+I` | Importar video, audio o imagen |
 | `Ctrl+M` | Exportar medios |
 | `Ctrl+Shift+E` | Exportar el cuadro actual a PNG |
+| `Ctrl+B` | Nueva carpeta en el panel Proyecto |
+| `Alt+Shift+1` … `6` | Espacio de trabajo: Edición, Color, Audio, Efectos, Gráficos, Montaje |
 
 | Herramientas | |
 |---|---|
