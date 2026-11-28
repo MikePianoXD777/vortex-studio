@@ -63,6 +63,14 @@ def test_graficos_muestra_texto_y_la_pestana_de_texto_de_medios(config_propia, v
     assert ventana.media_bin.pages.currentIndex() == 1
 
 
+def test_graficos_trae_graficos_esenciales_junto_a_medios(config_propia, ventana):
+    ventana.workspaces.apply("Gráficos")
+    assert not ventana.graphics_panel.isHidden()
+    assert ventana.media_bin in ventana.tabifiedDockWidgets(ventana.graphics_panel)
+    ventana.workspaces.apply("Color")
+    assert ventana.graphics_panel.isHidden()
+
+
 def test_montaje_deja_los_medios_grandes_en_iconos(config_propia, ventana):
     ventana.workspaces.apply("Montaje")
     assert visible(ventana, "media_bin", "panel", "effects_dock") == {

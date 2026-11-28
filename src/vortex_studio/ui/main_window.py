@@ -356,6 +356,13 @@ class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, MaskPenMixin,
         self._build_menu()
         self._connect()
         self._init_mask_pen()
+        # El modo Diseño (gráficos animados): su menú, el panel «Gráficos esenciales»
+        # y el enlace con la ventana de Diseño. Todo vive en `ui/design/host.py`.
+        from vortex_studio.ui.design.host import DesignBridge
+
+        self.design = DesignBridge(self)
+        # Los espacios de trabajo encuentran los paneles por su nombre en la ventana.
+        self.graphics_panel = self.design.panel
         self._update_title()
         self._update_status()
         self._announce_shortcut_problems()
@@ -955,7 +962,8 @@ class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, MaskPenMixin,
         self.timeline.media_dropped.connect(self.place_media)
         self.timeline.transition_dropped.connect(self.drop_transition)
         self.timeline.clip_activated.connect(
-            lambda item: self.open_nested(item) if isinstance(item, NestedClip) else None)
+            lambda item: self.open_nested(item) if isinstance(item, NestedClip)
+            else self.design.edit_clip(item))       # un gráfico se abre en Diseño
         self.timeline.source_duration = self._source_duration
 
         self._connect_tracks()
@@ -1665,6 +1673,8 @@ class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, MaskPenMixin,
         self._fit_zoom()
         self._seek(min(self.timeline.playhead, sequence.duration))
         self._update_status()
+        if getattr(self, "design", None) is not None:
+            self.design.project_changed()       # otro proyecto, otras composiciones
 
     def _update_history_actions(self) -> None:
         self._undo_action.setEnabled(self.history.can_undo)
@@ -4265,7 +4275,10 @@ class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, MaskPenMixin,
         self._showing_cache = None
         self.preview.set_time(t)
         self.preview.set_layers(self._layers_at(t))
-        self.preview.set_overlays(overlays_at(self.sequence, t, self._image_for))
+        # El ancho en pantalla: una composición de Diseño se pinta a ese tamaño.
+        self.preview.set_overlays(overlays_at(
+            self.sequence, t, self._image_for,
+            int(self.preview._fit(self.preview._aspect).width() * self.preview.devicePixelRatioF())))
         self.preview.set_titles(titles_at(self.sequence, t))
         if not self.scopes.isHidden():
             self.scopes.set_reduced(self.preview_scale() > 1)

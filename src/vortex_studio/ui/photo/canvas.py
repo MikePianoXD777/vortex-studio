@@ -299,6 +299,14 @@ class CanvasView(QWidget):
             self._again = False
             self._render()
 
+    def show_frame(self, image: QImage, scale: float = 1.0) -> None:
+        """Pone un cuadro ya hecho (el modo Diseño al reproducir: ahí el
+        reloj manda y no se espera al hilo de dibujo)."""
+        self._frame = image
+        self.last_render_scale = scale
+        self._min_gen = self._gen + 1       # lo que venga del hilo ya es viejo
+        self.update()
+
     def _on_live(self) -> None:
         self.request_render(draft=self._drag is not None)
         self._sync_editor()

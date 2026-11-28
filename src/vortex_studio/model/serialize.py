@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import math
 import os
 import uuid
@@ -24,6 +25,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from vortex_studio.model.design_clip import CompClip, clean_overrides
 from vortex_studio.model import keyframes as kf
 from vortex_studio.model.audio_essential import EssentialSound
 from vortex_studio.model.audio_fx import AudioFx
@@ -63,7 +65,7 @@ from vortex_studio.model.transform import Transform
 FORMAT_VERSION = 6
 EXTENSION = ".vortex"
 
-KINDS = ("clip", "anidada", "multicam", "imagen", "texto", "ajuste")
+KINDS = ("clip", "anidada", "multicam", "imagen", "texto", "ajuste", "diseno")
 TRACK_KINDS = ("video", "audio", "texto")
 MIN_DURATION = 1.0 / 30.0       # lo mínimo que se le deja a un elemento dañado
 
@@ -209,6 +211,10 @@ def item_to_dict(item: Any, base: Path | None = None) -> dict:
             # El LUT viaja con el proyecto igual que el material: relativo si
             # está junto al proyecto.
             data["color"]["lut"] = _write_path(Path(item.color.lut), base)
+    elif isinstance(item, CompClip):
+        # Un clip de composición del modo Diseño. Ver `design/clip.py`.
+        data["tipo"] = "diseno"
+        data["source"] = ""
     elif isinstance(item, ImageOverlay):
         data["tipo"] = "imagen"
         data["source"] = _write_path(item.source, base)
@@ -332,6 +338,12 @@ def item_from_dict(data: dict, base: Path | None = None) -> Any:
             item.audio_fx = AudioFx(**_fields(AudioFx, audio_fx))
         if isinstance(essential, dict):
             item.essential = EssentialSound(**_fields(EssentialSound, essential))
+    elif kind == "diseno":
+        data["source"] = Path("")
+        data["overrides"] = clean_overrides(data.get("overrides"))
+        item = CompClip(**_fields(CompClip, data))
+        item.comp_id = str(item.comp_id or "")
+        item.in_point = _number(item.in_point, 0.0, 0.0)
     elif kind == "imagen":
         data["source"] = _read_path(str(data.get("source") or ""), base)
         item = ImageOverlay(**_fields(ImageOverlay, data))
@@ -574,7 +586,18 @@ def project_to_dict(project: Project, base: Path | None = None) -> dict:
         "media": media_to_list(project.media, base),
         "version_base": project.version_base,
         "organizacion": project.organizer.to_dict(),
+        **_design_to_dict(project),
     }
+
+
+def _design_to_dict(project: Project) -> dict:
+    """Las composiciones del modo Diseño, con sus imágenes. Sin composiciones
+    no se escribe nada: el archivo queda idéntico al de antes."""
+    if not project.comps:
+        return {}
+    from vortex_studio.design.io import pack
+
+    return {"diseno": pack(project.comps)}
 
 
 def project_from_dict(data: dict, base: Path | None = None) -> Project:
@@ -590,7 +613,29 @@ def project_from_dict(data: dict, base: Path | None = None) -> Project:
     project.version_base = str(data.get("version_base") or "")
     # Los proyectos viejos no traen carpetas: todo en la raíz.
     project.organizer = Organizer.from_dict(data.get("organizacion"))
+    if data.get("diseno"):
+        from vortex_studio.design.io import unpack
+
+        project.comps = unpack(data["diseno"])
+    _check_comp_clips(project)
     return project
+
+
+def _check_comp_clips(project: Project) -> list[CompClip]:
+    """Los clips de gráfico cuya composición no vino en el proyecto.
+
+    No se quitan: conservan su lugar y su duración en el timeline, y al
+    pintarse dicen «Composición no encontrada» (ver `ui/renderer.py`). Se
+    apunta en el registro para que se sepa por qué.
+    """
+    conocidas = {c.id for c in project.comps}
+    huerfanos = [c for s in project.sequences for t in s.tracks for c in t.clips
+                 if isinstance(c, CompClip) and c.comp_id not in conocidas]
+    for clip in huerfanos:
+        logging.getLogger(__name__).warning(
+            "El gráfico «%s» apunta a una composición que no está en el proyecto (%s)",
+            clip.comp_name or "sin nombre", clip.comp_id or "sin id")
+    return huerfanos
 
 
 def save_project(project: Project, path: str | Path) -> Path:

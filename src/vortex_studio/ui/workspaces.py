@@ -50,6 +50,7 @@ L, R, B = Qt.LeftDockWidgetArea, Qt.RightDockWidgetArea, Qt.BottomDockWidgetArea
 HOME = {
     "media_bin": L, "effects_dock": L, "panel": R, "queue_panel": R, "scopes": R,
     "text_panel_dock": R, "essential_panel": R, "keyframe_editor": B, "mixer_panel": B,
+    "graphics_panel": L,
 }
 
 # Lo que se ve en cada espacio de fábrica. `L`, `R`, `B`: lista de grupos; los
@@ -77,8 +78,8 @@ SPECS: dict[str, dict] = {
         "alto": {"keyframe_editor": 230}, "origen": True, "pagina": "effects_panel",
     },
     "Gráficos": {
-        L: [["media_bin"]], R: [["text_panel_dock", "panel"]],
-        "raise": ["panel"], "ancho": {"panel": 360, "media_bin": 260},
+        L: [["graphics_panel", "media_bin"]], R: [["text_panel_dock", "panel"]],
+        "raise": ["graphics_panel", "panel"], "ancho": {"panel": 360, "graphics_panel": 300},
         "origen": False, "pagina": "text_panel", "medios_pestana": "texto",
     },
     "Montaje": {
@@ -309,7 +310,9 @@ class Workspaces(QObject):
             for grupo in spec.get(area, []):
                 base = None
                 for clave in grupo:
-                    dock = docks[clave]
+                    dock = docks.get(clave)
+                    if dock is None:                # un panel que esta ventana no tiene
+                        continue
                     if base is None:
                         m.addDockWidget(area, dock)
                         base = dock
@@ -323,7 +326,8 @@ class Workspaces(QObject):
                 m.addDockWidget(HOME[clave], dock)
                 dock.hide()
         for clave in spec.get("raise", []):
-            docks[clave].raise_()
+            if clave in puestos:
+                docks[clave].raise_()
         if spec.get("ancho"):
             claves = [c for c in spec["ancho"] if c in puestos]
             m.resizeDocks([docks[c] for c in claves], [spec["ancho"][c] for c in claves],

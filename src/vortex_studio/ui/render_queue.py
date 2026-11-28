@@ -123,6 +123,10 @@ class RenderQueue(QObject):
             return any(j.status in (WAITING, RUNNING) for j in self._jobs)
 
     def add(self, job: RenderJob) -> RenderJob:
+        # Las composiciones del modo Diseño, como están ahora: el trabajo las
+        # pinta así aunque se sigan editando. Ver `design/link.py`.
+        from vortex_studio.design import link
+        job.design = link.freeze()
         with self._lock:
             self._jobs.append(job)
             if self._thread is None or not self._thread.is_alive():
@@ -217,6 +221,8 @@ class RenderQueue(QObject):
         from vortex_studio.model.serialize import sequence_from_dict
         from vortex_studio.ui.renderer import SequenceRenderer
 
+        from vortex_studio.design import link
+        link.pin(getattr(job, "design", None))
         secuencia = sequence_from_dict(job.sequence)
         hijas = {ident: sequence_from_dict(datos) for ident, datos in job.nested.items()}
         resolver = hijas.get
@@ -259,6 +265,11 @@ class RenderQueue(QObject):
             from vortex_studio.media.segments import render_segments
 
             def armador():
+                # Lo llama cada hilo de segmento al arrancar: ahí se fijan las
+                # composiciones como estaban al encolar (si no, ese hilo pintaría
+                # la versión viva y medio archivo saldría distinto), con la caché
+                # acotada porque son varios hilos a la vez.
+                link.pin(getattr(job, "design", None), link.SEGMENT_CACHE_BYTES)
                 # Cada segmento con su propia copia de todo: nada se comparte entre hilos.
                 propias = {i: sequence_from_dict(d) for i, d in job.nested.items()}
                 return SequenceRenderer(sequence_from_dict(job.sequence), dict(job.media),

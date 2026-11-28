@@ -791,6 +791,13 @@ class Project:
     # Carpetas y etiquetas del panel Proyecto. Ver `model/bins.py`.
     organizer: Organizer = field(default_factory=Organizer)
 
+    # Las composiciones del modo Diseño (gráficos animados) que usan los clips
+    # de composición. Ver `design/CONTRATO.md`.
+    comps: list = field(default_factory=list)
+
+    def comp_by_id(self, ident: str):
+        return next((c for c in self.comps if c.id == ident), None) if ident else None
+
     @property
     def active(self) -> Sequence:
         return self.sequence_by_id(self.active_id) or self.sequences[0]

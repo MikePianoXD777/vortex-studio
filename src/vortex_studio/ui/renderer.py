@@ -14,10 +14,12 @@ en el preview que en el archivo.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Callable, Iterator
 
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
 
 from vortex_studio.media import HAS_PYAV, probe_media
 from vortex_studio.media.pool import SourcePool
@@ -109,10 +111,84 @@ def layer_for(clip, frame, t: float, weight: float, fps: float = 30.0) -> Layer:
     )
 
 
-def overlays_at(sequence, t: float, image_for) -> list:
-    """Imágenes del instante, ya con sus valores animados."""
-    return [(animate.view(o, local_in(o, t)), image_for(o.source))
-            for o in sequence.overlays_at(t)]
+def overlays_at(sequence, t: float, image_for, width: int = 0) -> list:
+    """Imágenes del instante, ya con sus valores animados.
+
+    Un clip de composición (modo Diseño) no trae archivo: su imagen es el
+    cuadro de la composición en su tiempo, pedido al enlace con el ancho en
+    píxeles con que se va a ver (`width` es el del cuadro; 0 = el de la
+    secuencia). Ver `design/link.py`.
+    """
+    salida = []
+    for o in sequence.overlays_at(t):
+        vista = animate.view(o, local_in(o, t))
+        if getattr(o, "comp_id", ""):
+            imagen = comp_image(o, vista, t, width or sequence.width)
+            if imagen is None:
+                continue
+        else:
+            imagen = image_for(o.source)
+        salida.append((vista, imagen))
+    return salida
+
+
+_fallas_vistas: set = set()
+_avisos: dict[int, QImage] = {}
+
+
+def comp_image(clip, vista, t: float, width: int):
+    """El cuadro de un clip de composición, al tamaño con que se pinta.
+
+    Si la composición ya no está (se borró, o el proyecto vino incompleto) se
+    pinta un aviso discreto en su lugar: un clip que desaparece sin decir nada
+    parece un error del programa, y en una exportación nadie lo notaría.
+    """
+    from vortex_studio.design import link
+
+    ancho = max(2, int(round(width * max(0.01, min(4.0, vista.scale)))))
+    try:
+        imagen = link.frame(clip.comp_id, clip.comp_time(t), ancho, clip.overrides)
+    except Exception:
+        # Una composición dañada no tumba el cuadro entero, pero queda apuntado
+        # (una vez por composición: esto corre en cada cuadro).
+        if clip.comp_id not in _fallas_vistas:
+            _fallas_vistas.add(clip.comp_id)
+            logging.getLogger(__name__).exception(
+                "No se pudo pintar la composición %s (%s)", clip.comp_id,
+                getattr(clip, "comp_name", ""))
+        return None
+    return imagen if imagen is not None else missing_comp_image(ancho)
+
+
+def missing_comp_image(width: int) -> QImage:
+    """«Composición no encontrada», en una etiqueta chica al centro de un cuadro 16:9 vacío."""
+    ancho = max(64, int(width))
+    hecha = _avisos.get(ancho)
+    if hecha is not None:
+        return hecha
+    alto = max(36, round(ancho * 9 / 16))
+    img = QImage(ancho, alto, QImage.Format_ARGB32_Premultiplied)
+    img.fill(0)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.Antialiasing)
+    fuente = QFont()
+    fuente.setPixelSize(max(9, round(ancho / 48)))
+    p.setFont(fuente)
+    texto = "Composición no encontrada"
+    medida = p.fontMetrics().boundingRect(texto)
+    margen = fuente.pixelSize()
+    caja = QRectF(0, 0, medida.width() + margen * 2, medida.height() + margen)
+    caja.moveCenter(QRectF(0, 0, ancho, alto).center())
+    p.setPen(QPen(QColor(255, 255, 255, 70), 1))
+    p.setBrush(QColor(20, 20, 22, 190))
+    p.drawRoundedRect(caja, margen / 2, margen / 2)
+    p.setPen(QColor(230, 230, 230, 220))
+    p.drawText(caja, Qt.AlignCenter, texto)
+    p.end()
+    if len(_avisos) > 8:
+        _avisos.clear()
+    _avisos[ancho] = img
+    return img
 
 
 def titles_at(sequence, t: float) -> list:
@@ -231,7 +307,7 @@ class SequenceRenderer:
         return compose(
             width, height,
             self.layers(t),
-            overlays_at(self.sequence, t, self.image_for),
+            overlays_at(self.sequence, t, self.image_for, width),
             titles_at(self.sequence, t),
             t,
         )
