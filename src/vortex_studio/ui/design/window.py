@@ -336,6 +336,7 @@ class DesignWindow(QMainWindow):
         A("tool_move", "Mover", ["V"], lambda: s.set_tool("move"))
         A("text", "Texto", ["T"], self.add_text_and_edit)
         A("escape", "Salir del modo", ["Esc"], self.escape)
+        A("close", "Cerrar Diseño", ["Ctrl+W"], self.close)
         # El tiempo.
         A("play", "Reproducir o pausar", ["Space"], self.toggle_play)
         A("frame_prev", "Cuadro anterior", ["PgUp", "Ctrl+Left"], lambda: s.step(-1))
@@ -716,7 +717,7 @@ class DesignWindow(QMainWindow):
         elif self._edit_open:
             self.close_edit()
         else:
-            s.clear_selection()
+            self.close()        # nada más que salir: Esc cierra la ventana
 
     def keyPressEvent(self, e) -> None:
         if e.key() in (Qt.Key_Delete, Qt.Key_Backspace):

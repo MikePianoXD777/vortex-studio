@@ -169,7 +169,7 @@ def sin_dialogos_modales(monkeypatch, request):
     for clase, metodos in (
         (QMessageBox, ("information", "warning", "critical", "question", "about")),
         (QInputDialog, ("getText", "getInt", "getDouble", "getItem")),
-        (QFileDialog, ("getOpenFileName", "getSaveFileName", "getExistingDirectory")),
+        (QFileDialog, ("getOpenFileName", "getOpenFileNames", "getSaveFileName", "getExistingDirectory")),
         (QColorDialog, ("getColor",)),
         (QFontDialog, ("getFont",)),
     ):

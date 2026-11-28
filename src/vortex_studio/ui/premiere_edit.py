@@ -235,7 +235,9 @@ class PremiereEditMixin:
             return
         if trims.lift_range(self.sequence, *tramo, trims.targeted(self.sequence)):
             self.timeline.select(None)
+            marcas = (self.timeline.mark_in, self.timeline.mark_out)
             self._commit("Elevar")
+            self.history.marcas_paso[self.history._index] = (marcas, marcas)
             self._seek(tramo[0])
 
     def extract(self) -> None:
@@ -246,8 +248,10 @@ class PremiereEditMixin:
             return
         if trims.extract_range(self.sequence, *tramo, trims.targeted(self.sequence)):
             self.timeline.select(None)
+            marcas = (self.timeline.mark_in, self.timeline.mark_out)
             self.timeline.mark_in = self.timeline.mark_out = None
             self._commit("Extraer")
+            self.history.marcas_paso[self.history._index] = (marcas, (None, None))
             self._seek(tramo[0])
 
     # --- monitor de origen ---------------------------------------------------------

@@ -20,6 +20,8 @@ HINT = QColor(theme.MUY_TENUE)
 RADIO = 10
 
 
+MENSAJE_VACIO = "Importa un video para empezar  ·  Ctrl+I"
+
 class PreviewWidget(QWidget):
     """Dibuja el cuadro respetando su relación de aspecto."""
 
@@ -41,7 +43,10 @@ class PreviewWidget(QWidget):
         # lo usa para esperar al cuadro exacto: pintar la pantalla nunca
         # espera, pero exportar un cuadro no puede salir con el anterior.
         self._before_grab = None
-        self._message = "Importa un video para empezar  ·  Ctrl+I"
+        self._message = MENSAJE_VACIO
+        # Dice si el proyecto está vacío: solo entonces sale el «Importa un
+        # video»; en un hueco, con medios ya cargados, el cuadro va negro.
+        self._vacio = None
         self._pick_mode = False
         self._pen = None        # la herramienta Pluma de las máscaras (ver `mask_pen`)
 
@@ -94,6 +99,9 @@ class PreviewWidget(QWidget):
     def _aspect(self) -> float:
         return self._canvas[0] / self._canvas[1]
 
+    def set_empty_check(self, fn) -> None:
+        self._vacio = fn
+
     def set_message(self, text: str) -> None:
         self._message = text
         self.update()
@@ -113,8 +121,10 @@ class PreviewWidget(QWidget):
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
 
         if self.is_empty:
-            painter.setPen(HINT)
-            painter.drawText(self.rect(), Qt.AlignCenter, self._message)
+            if not (self._message == MENSAJE_VACIO and self._vacio is not None
+                    and not self._vacio()):
+                painter.setPen(HINT)
+                painter.drawText(self.rect(), Qt.AlignCenter, self._message)
             painter.end()
             return
 

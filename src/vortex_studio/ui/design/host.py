@@ -238,7 +238,7 @@ class DesignBridge(QObject):
                     track_index: int = -1) -> CompClip | None:
         """Pone la composición como clip. Busca una pista de video con ese
         tramo libre (un gráfico va **encima**, no pisa lo que hay); si ninguna
-        lo tiene, cae en la de arriba como cualquier imagen."""
+        lo tiene, crea una pista de video nueva arriba."""
         w = self.w
         if comp is None:
             return None
@@ -266,7 +266,11 @@ class DesignBridge(QObject):
             fin = inicio + clip.duration
             pista = next((p for p in libres
                           if all(c.start + c.duration <= inicio + 1e-6 or c.start >= fin - 1e-6
-                                 for c in p.clips)), None) or (libres[0] if libres else None)
+                                 for c in p.clips)), None)
+            if pista is None and libres:
+                # Ninguna tiene el tramo libre: pista nueva arriba, sin recortar nada.
+                from vortex_studio.model import pistas
+                pista = pistas.add_track(w.sequence, "video", pistas.LAST)
         if pista is None:
             w._locked_notice("video")
             return None

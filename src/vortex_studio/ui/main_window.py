@@ -233,6 +233,20 @@ DEFAULT_TITLE_SECONDS = 3.0
 DEFAULT_IMAGE_SECONDS = 4.0
 
 
+NOMBRES_HERRAMIENTA = {
+    TOOL_SELECT: "Selección",
+    TOOL_TRACK_FWD: "Selección de pista hacia adelante",
+    TOOL_RIPPLE: "Edición de rizo",
+    TOOL_ROLL: "Edición rodante",
+    TOOL_STRETCH: "Ajuste de velocidad",
+    TOOL_RAZOR: "Cuchilla",
+    TOOL_SLIP: "Desplazar (slip)",
+    TOOL_SLIDE: "Deslizar (slide)",
+    TOOL_HAND: "Mano",
+    TOOL_ZOOM: "Zoom",
+}
+
+
 class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, MaskPenMixin, QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -308,6 +322,7 @@ class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, MaskPenMixin,
         self.preview = PreviewWidget()
         self.preview.set_canvas(self.sequence.width, self.sequence.height)
         self.preview.set_grab_hook(self._settle_preview)
+        self.preview.set_empty_check(self._proyecto_vacio)
         self.timeline = TimelineWidget(self.sequence)
         self.transport = TransportBar()
         # Un solo panel con pestañas. Los nombres de siempre apuntan a cada
@@ -1500,14 +1515,21 @@ class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, MaskPenMixin,
         self.setWindowTitle(f"{'*' if self._dirty else ''}{name} — Vortex Studio")
         self._update_top_info()
 
+    def _proyecto_vacio(self) -> bool:
+        """Sin medios importados ni clips: solo entonces el monitor invita a importar."""
+        if self.project.media:
+            return False
+        return not any(t.clips for sq in self.project.sequences for t in sq.tracks)
+
     def _update_status(self) -> None:
         """Lo que hay que saber de un vistazo sin abrir ningún menú."""
         seq = self.sequence
         piezas = sum(len(track.clips) for track in seq.tracks)
         marcadores = (f"   ·   {len(seq.markers)} marcador"
                       f"{'es' if len(seq.markers) != 1 else ''}" if seq.markers else "")
-        herramienta = {TOOL_RAZOR: "Navaja", TOOL_SLIP: "Deslizar"}.get(
-            self.timeline.tool, "Selección")
+        herramienta = NOMBRES_HERRAMIENTA.get(self.timeline.tool, "Selección")
+        if getattr(getattr(self, "mask_pen", None), "active", False):
+            herramienta = "Pluma"
         marcas = ""
         if self.timeline.mark_in is not None or self.timeline.mark_out is not None:
             inicio, fin = self._range()
@@ -1564,6 +1586,9 @@ class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, MaskPenMixin,
         self._commit_timer.stop()
         self._pending = None
         self.history.push(self.sequence, label, creates)
+        # Las marcas I/O que guardó un paso de más adelante ya no existen.
+        for k in [k for k in self.history.marcas_paso if k >= self.history._index]:
+            del self.history.marcas_paso[k]
         self._reclaim_set_aside()
         self._dirty = True
         self._update_title()
@@ -1572,15 +1597,25 @@ class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, MaskPenMixin,
         self._update_status()
         self._refresh_render_bar()
 
+    def _poner_marcas(self, par, lado: int) -> None:
+        """Devuelve las marcas I/O que tenía un paso (Extraer, Elevar) al deshacerlo o rehacerlo."""
+        if par is not None:
+            self.timeline.mark_in, self.timeline.mark_out = par[lado]
+            self.timeline.update()
+            self._update_status()
+
     def undo(self) -> None:
         self._flush()
         creadas = self.history.undo_creates
+        paso = self.history._index
         self._restore(self.history.undo(), set_aside=creadas)
+        self._poner_marcas(self.history.marcas_paso.get(paso), 0)
 
     def redo(self) -> None:
         self._flush()
         creadas = self.history.redo_creates
         self._restore(self.history.redo(), bring_back=creadas)
+        self._poner_marcas(self.history.marcas_paso.get(self.history._index), 1)
 
     def _restore(self, sequence: Sequence | None, set_aside=(), bring_back=()) -> None:
         """Pone el estado que dio el historial.
@@ -1673,6 +1708,7 @@ class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, MaskPenMixin,
 
         if reset_history:
             self.history.reset(sequence)
+            self.history.marcas_paso.clear()
         self._update_history_actions()
 
         self._fit_zoom()
@@ -1693,22 +1729,21 @@ class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, MaskPenMixin,
 
     # --- importar ---------------------------------------------------------
 
-    def import_media(self) -> None:
-        """Un solo diálogo: decide por la extensión a qué pista va."""
-        path, _ = QFileDialog.getOpenFileName(self, "Importar", "", MEDIA_FILTER)
-        if not path:
-            return
-
-        suffix = Path(path).suffix.lower()
-        if suffix in IMAGE_EXT:
-            self._place_image(Path(path))
-        elif suffix in VIDEO_EXT:
-            self._place_video(Path(path))
-        elif suffix in AUDIO_EXT:
-            self._place_audio(Path(path))
-        else:
-            QMessageBox.warning(self, "Formato no reconocido",
-                                f"No sé qué hacer con «{suffix}».")
+    def import_media(self, paths=None) -> None:
+        """Un solo diálogo, con varios archivos: decide por la extensión a qué pista va."""
+        if paths is None:
+            paths, _ = QFileDialog.getOpenFileNames(self, "Importar", "", MEDIA_FILTER)
+        for path in paths or []:
+            suffix = Path(path).suffix.lower()
+            if suffix in IMAGE_EXT:
+                self._place_image(Path(path))
+            elif suffix in VIDEO_EXT:
+                self._place_video(Path(path))
+            elif suffix in AUDIO_EXT:
+                self._place_audio(Path(path))
+            else:
+                QMessageBox.warning(self, "Formato no reconocido",
+                                    f"No sé qué hacer con «{suffix}».")
 
     def import_video(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Importar video", "", MEDIA_FILTER)
@@ -1882,6 +1917,7 @@ class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, MaskPenMixin,
         historial = History()
         historial.extra = self._org_delta
         historial.extra_apply = self._apply_organizer
+        historial.marcas_paso = {}      # paso -> (marcas antes, marcas después), de Extraer/Elevar
         return historial
 
     def _org_delta(self):

@@ -94,7 +94,7 @@ def test_la_barra_de_estado_dice_lo_importante(ventana, media):
     assert "elemento" in mensaje
 
     ventana.set_tool(TOOL_RAZOR)
-    assert "Navaja" in ventana.statusBar().currentMessage()
+    assert "Cuchilla" in ventana.statusBar().currentMessage()
 
 
 def test_las_marcas_salen_en_la_barra(ventana, media):
