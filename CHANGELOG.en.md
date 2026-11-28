@@ -43,6 +43,24 @@ by muscle memory: the same keys, the same tools and the same panels. Your
 - **Premiere's shortcuts by default.** The shortcuts dialog has
   **Layout → Vortex classic** to go back to the old ones.
 
+### Design: motion graphics like After Effects
+
+- **Design mode** (Design menu → Open Design): compositions made of Vortex
+  Photo layers —text, shapes, photos— animated on a layer timeline with
+  stopwatch, keyframes and a curve editor. Layer parenting, anchor point and
+  subpixel motion.
+- **One-click animations** for in and out, staggered by letter, word or line,
+  a number counter and a text animator. "Convert to keyframes" makes them
+  editable by hand.
+- **15 built-in templates** (titles, lower thirds, captions…) and "My
+  templates" to save your own.
+- **Essential Graphics** in the video editor: the composition is a timeline
+  clip, its text, colors, font and size are edited from the panel without leaving the
+  edit, and double-click opens it in Design. Changes show up in the
+  sequence right away.
+- Large photos are stored downscaled inside the project: a `.vortex` with a
+  3000×2000 photo went from 33 MB to 2 MB.
+
 ### Workspaces and project
 
 - **Workspaces like Premiere's:** Editing, Color, Audio, Effects, Graphics

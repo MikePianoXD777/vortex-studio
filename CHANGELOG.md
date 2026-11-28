@@ -44,6 +44,24 @@ proyectos `.vortex` abren igual y los atajos de antes siguen a un clic.
 - **Los atajos de Premiere de fábrica.** El diálogo de atajos tiene
   **Distribución → Vortex clásico** para volver a los de antes.
 
+### Diseño: gráficos animados como en After Effects
+
+- **Modo Diseño** (menú Diseño → Abrir Diseño): composiciones con capas de
+  Vortex Photo —texto, formas, fotos— que se animan en una línea de tiempo
+  de capas con cronómetro, keyframes y editor de curvas. Emparentar capas,
+  punto de anclaje y movimiento subpíxel.
+- **Animaciones de un clic** de entrada y salida, escalonado por letra,
+  palabra o renglón, contador de números y animador de texto. «Convertir en
+  keyframes» las vuelve editables a mano.
+- **15 plantillas de fábrica** (títulos, tercios inferiores, rótulos…) y
+  «Mis plantillas» para guardar las tuyas.
+- **Gráficos esenciales** en el editor de video: la composición es un clip
+  del timeline, se editan su texto, colores, fuente y tamaño desde el panel sin salir de
+  la edición, y doble clic la abre en Diseño. Los cambios se ven al
+  instante en la secuencia.
+- Las fotos grandes se guardan reducidas dentro del proyecto: un `.vortex`
+  con una foto de 3000×2000 pasó de 33 MB a 2 MB.
+
 ### Espacios y proyecto
 
 - **Espacios de trabajo como en Premiere:** Edición, Color, Audio, Efectos,
