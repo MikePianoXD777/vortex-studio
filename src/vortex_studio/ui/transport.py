@@ -9,7 +9,7 @@ diez segundos sigue en el teclado y en el menú Reproducción.
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QSlider, QWidget
 
 from vortex_studio.ui import theme
@@ -126,13 +126,41 @@ class TransportBar(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 6, 4, 2)
         layout.setSpacing(8)
+        # El mínimo lo decide `minimumSizeHint` (la versión compacta), no el layout.
+        layout.setSizeConstraint(QHBoxLayout.SetNoConstraint)
         layout.addWidget(izquierda, 1)
         layout.addWidget(centro, 0)
         layout.addWidget(derecha, 1)
+        # Con poco espacio (los dos monitores abiertos, una pantalla chica) se
+        # esconden el deslizador de volumen —queda el botón de silencio— y el
+        # «/ total» del código de tiempo. Si no, esta barra pedía ~650 px y con
+        # el monitor de origen la ventana ya no cabía en 1920.
+        self._optional = (self._volume, self._total)
+        self._compact = False
+
+    def _optional_width(self) -> int:
+        return sum(w.sizeHint().width() + 6 for w in self._optional)
+
+    def minimumSizeHint(self) -> QSize:
+        base = self.layout().minimumSize()
+        if self._compact:
+            return base
+        return QSize(max(0, base.width() - self._optional_width()), base.height())
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        completo = self.layout().minimumSize().width() + (self._optional_width() if self._compact else 0)
+        compacto = self.width() < completo
+        if compacto != self._compact:
+            self._compact = compacto
+            for w in self._optional:
+                w.setVisible(not compacto)
+            self.updateGeometry()
 
     def add_right_widget(self, widget: QWidget) -> None:
         """Un control más a la derecha, antes de repetir (lo usa la resolución)."""
         self._right.insertWidget(1, widget)
+        self.updateGeometry()
 
     # --- estado que refleja, no controla ----------------------------------
 

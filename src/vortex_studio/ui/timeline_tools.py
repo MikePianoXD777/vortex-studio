@@ -64,6 +64,8 @@ class TimelineTools(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 6)
         layout.setSpacing(2)
+        # El mínimo lo decide `minimumSizeHint` (con los botones compactos), no el layout.
+        layout.setSizeConstraint(QHBoxLayout.SetNoConstraint)
 
         for tool, icono, tip in TOOLS:
             layout.addWidget(self._tool(tool, icono, tip))
@@ -98,6 +100,9 @@ class TimelineTools(QWidget):
         self.count = QLabel("")
         self.count.setStyleSheet(
             f"color:{theme.MUY_TENUE}; font-family:{theme.MONO}; font-size:11px;")
+        # Puede encogerse (se corta) para no forzar el ancho mínimo de la ventana.
+        self.count.setMinimumWidth(1)
+        self.count.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         layout.addWidget(self.count)
         layout.addSpacing(10)
 
@@ -116,6 +121,39 @@ class TimelineTools(QWidget):
 
         self._group.idClicked.connect(self._chosen)
         self.set_tool(TOOL_SELECT)
+        # Con poco espacio, Dividir, Imán y Enlace se quedan solo con su ícono
+        # (el texto sigue en el tooltip). Si no, esta fila sola pedía ~790 px
+        # y, sumada a los paneles, sacaba la ventana de una pantalla de 1920.
+        self._pills = (self.split_button, self.snap_button, self.link_button)
+        self._compact = False
+
+    def _set_compact(self, compacto: bool) -> None:
+        if compacto == self._compact:
+            return
+        self._compact = compacto
+        estilo = Qt.ToolButtonIconOnly if compacto else Qt.ToolButtonTextBesideIcon
+        for boton in self._pills:
+            boton.setToolButtonStyle(estilo)
+        self.updateGeometry()
+
+    def _text_width(self) -> int:
+        """Lo que agrega el texto de Dividir, Imán y Enlace junto a su ícono."""
+        return sum(b.fontMetrics().horizontalAdvance(b.text()) + 6 for b in self._pills)
+
+    def _full_width(self) -> int:
+        """Lo que pide la fila con el texto de los tres botones."""
+        minimo = self.layout().minimumSize().width()
+        return minimo + self._text_width() if self._compact else minimo
+
+    def minimumSizeHint(self) -> QSize:
+        base = super().minimumSizeHint()
+        if self._compact:
+            return base
+        return QSize(max(0, base.width() - self._text_width()), base.height())
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._set_compact(self.width() < self._full_width())
 
     def _pill(self, texto: str, icono: str, tip: str) -> QToolButton:
         boton = QToolButton()

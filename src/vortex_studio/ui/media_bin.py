@@ -635,7 +635,9 @@ class MediaBin(QDockWidget):
         self.size_slider = QSlider(Qt.Horizontal)
         self.size_slider.setRange(MIN_CARD, MAX_CARD)
         self.size_slider.setValue(CARD.width())
-        self.size_slider.setFixedWidth(84)
+        # Se encoge hasta 40 px antes que ensanchar el panel (y la ventana).
+        self.size_slider.setMinimumWidth(40)
+        self.size_slider.setMaximumWidth(84)
         self.size_slider.setToolTip("Tamaño de las miniaturas")
         self.size_slider.setFocusPolicy(Qt.NoFocus)
         self.size_slider.setStyleSheet(theme.SLIDER_STYLE)

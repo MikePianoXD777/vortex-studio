@@ -138,6 +138,9 @@ class SourceMonitor(QWidget):
         self.title.setStyleSheet(f"color:{theme.TEXTO}; font-weight:600;")
         self.hint = QLabel("doble clic en un archivo del panel de medios")
         self.hint.setStyleSheet(f"color:{theme.MUY_TENUE}; font-size:11px;")
+        # Es solo una ayuda: se corta antes que obligar a la ventana a ser más ancha.
+        self.hint.setMinimumWidth(1)
+        self.hint.setToolTip("Doble clic en un archivo del panel de medios para verlo aquí")
         cabeza = QHBoxLayout()
         cabeza.setContentsMargins(2, 0, 2, 4)
         cabeza.addWidget(self.title)

@@ -102,7 +102,8 @@ class EssentialGraphics(QDockWidget):
         cl.addLayout(barra)
         cl.addWidget(self.stack, 1)
         self.setWidget(cuerpo)
-        self.setMinimumWidth(300)
+        # 260: lo que pide su fila más ancha (fuente, tamaño y color); 300 empujaba la ventana.
+        self.setMinimumWidth(260)
         self.set_clip(None)
 
     # --- pestañas --------------------------------------------------------------

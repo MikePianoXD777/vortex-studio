@@ -2141,6 +2141,10 @@ class PropertiesPanel(QDockWidget):
         self.setObjectName("propiedades")
         self.setAllowedAreas(Qt.RightDockWidgetArea | Qt.LeftDockWidgetArea)
         self.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable)
+        # Su contenido se deja aplastar hasta ~130 px, y con fuentes un poco más
+        # anchas el centro se llevaba todo: el inspector quedaba con etiquetas
+        # cortadas y deslizadores sin su valor. 280 px es lo mínimo que se lee.
+        self.setMinimumWidth(280)
 
         self.transform = TransformPanel()
         self.color = ColorPanel()

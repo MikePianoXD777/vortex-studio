@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenuBar, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMenuBar, QPushButton, QSizePolicy,
+                               QVBoxLayout, QWidget)
 
 from vortex_studio.ui import theme
 
@@ -38,16 +39,24 @@ class TopBar(QWidget):
 
         self.menu = QMenuBar()
         self.menu.setNativeMenuBar(False)
+        # De fábrica un QMenuBar es MinimumExpanding: el layout toma su ancho
+        # entero (~760 px) como mínimo y la barra pedía 1260 px. Con fuentes
+        # un poco más anchas la ventana se salía de la pantalla y «Exportar»
+        # desaparecía. Preferred: si no cabe, muestra el botón «»» con el resto.
+        self.menu.setSizePolicy(QSizePolicy.Preferred, self.menu.sizePolicy().verticalPolicy())
 
         self.info = QLabel("")
         self.info.setStyleSheet(
             f"color:{theme.MUY_TENUE}; font-family:{theme.MONO}; font-size:11px;")
+        # El nombre y el formato pueden encogerse (se cortan) antes que empujar
+        # el botón Exportar fuera de la ventana.
+        self.info.setMinimumWidth(40)
 
         self.export_button = QPushButton("Exportar")
         self.export_button.setObjectName("primario")
         self.export_button.setCursor(Qt.PointingHandCursor)
         self.export_button.setFocusPolicy(Qt.NoFocus)
-        self.export_button.setToolTip("Exportar video  ·  Ctrl+E")
+        self.export_button.setToolTip("Exportar medios")
 
         # Dos filas: la de siempre (marca, menús, Exportar) y, debajo, una franja
         # opcional para los espacios de trabajo (`add_strip`).

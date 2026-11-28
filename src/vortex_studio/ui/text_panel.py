@@ -261,13 +261,17 @@ class TextDock(QDockWidget):
         siguiente = _boton("›", "Siguiente coincidencia")
         siguiente.setFixedWidth(28)
         siguiente.clicked.connect(lambda: self.find_next(1))
+        # Transcribir e idioma arriba y la búsqueda abajo: en una sola fila el
+        # panel pedía ~370 px de mínimo y empujaba la ventana en el espacio Gráficos.
         fila.addWidget(self.transcribe_button)
-        fila.addWidget(self.language)
-        fila.addWidget(self.search, 1)
-        fila.addWidget(self.match_label)
-        fila.addWidget(previo)
-        fila.addWidget(siguiente)
+        fila.addWidget(self.language, 1)
         col.addLayout(fila)
+        busqueda = QHBoxLayout()
+        busqueda.addWidget(self.search, 1)
+        busqueda.addWidget(self.match_label)
+        busqueda.addWidget(previo)
+        busqueda.addWidget(siguiente)
+        col.addLayout(busqueda)
 
         self.progress_row = QWidget()
         pf = QHBoxLayout(self.progress_row)
@@ -315,13 +319,19 @@ class TextDock(QDockWidget):
         self.fillers_button = _boton("Quitar muletillas", "Quita «eh», «mmm», «o sea» y los "
                                      "«este» que se arrastran")
         self.fillers_button.clicked.connect(lambda: self.remove_fillers())
+        # Dos filas y no una: en una sola pedía ~530 px de ancho mínimo, y como
+        # el mínimo del panel es el de su contenido, en pantallas de 1920 con
+        # fuentes un poco más anchas empujaba la ventana fuera de la pantalla.
         edicion.addWidget(self.delete_button)
         edicion.addStretch(1)
-        edicion.addWidget(QLabel("Pausas de más de"))
-        edicion.addWidget(self.pause_min)
-        edicion.addWidget(self.pauses_button)
         edicion.addWidget(self.fillers_button)
         col.addLayout(edicion)
+        pausas = QHBoxLayout()
+        pausas.addWidget(QLabel("Pausas de más de"))
+        pausas.addWidget(self.pause_min)
+        pausas.addStretch(1)
+        pausas.addWidget(self.pauses_button)
+        col.addLayout(pausas)
         return cuerpo
 
     def _build_subtitles_tab(self) -> QWidget:

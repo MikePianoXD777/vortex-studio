@@ -907,6 +907,11 @@ class MainWindow(TracksMixin, PremiereEditMixin, TransitionsMixin, MaskPenMixin,
         """Qué atajos se apagan al escribir, y cuáles solo en un deslizador."""
         self._plain_actions = [a for a in self._actions.values() if _is_plain_key(a.shortcut())]
         self._nav_actions = [a for a in self._plain_actions if _is_nav_key(a.shortcut())]
+        exportar = self._actions.get("archivo.exportar_video")
+        if exportar is not None:
+            tecla = exportar.shortcut().toString(QKeySequence.NativeText)
+            self.top_bar.export_button.setToolTip(
+                "Exportar medios" + (f"  ·  {tecla}" if tecla else ""))
 
     def _focus_changed(self, old, new) -> None:
         """Apaga los atajos que le robarían la tecla al widget con el foco.
