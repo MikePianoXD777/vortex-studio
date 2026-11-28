@@ -16,7 +16,16 @@ from vortex_studio.ui.timeline_tools import TimelineTools
 from vortex_studio.ui.transport import TransportBar
 from vortex_studio.ui.workspaces import FACTORY
 
-TOPE = 1550     # 1920 / 1.24
+TOPE = 1550     # 1920 / 1.24, con la fuente de la máquina donde se midió
+REFERENCIA = "Selección de pista hacia adelante · Exportar medios"
+REFERENCIA_PX = 288   # su ancho con esa fuente
+
+
+def tope(ventana) -> int:
+    """El tope escalado a la fuente de esta máquina (en el CI de Ubuntu es más ancha)."""
+    from PySide6.QtGui import QFontMetrics
+    ancho = QFontMetrics(ventana.font()).horizontalAdvance(REFERENCIA)
+    return round(TOPE * max(1.0, ancho / REFERENCIA_PX))
 
 
 @pytest.fixture
@@ -39,7 +48,7 @@ def test_cada_espacio_cabe_con_el_monitor_de_origen_y_un_grafico(config_propia, 
     ventana.timeline.select(clip)
     ventana.workspaces.apply(espacio)
     ventana.toggle_source_monitor(True)
-    assert minimo(ventana, qapp) <= TOPE, espacio
+    assert minimo(ventana, qapp) <= tope(ventana), espacio
 
 
 def test_la_barra_de_arriba_no_toma_el_menu_entero_como_minimo(ventana):
