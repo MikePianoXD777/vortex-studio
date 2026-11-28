@@ -1,6 +1,7 @@
 """Carpetas y etiquetas de color del panel Proyecto."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,11 @@ from vortex_studio.model.serialize import (
 )
 from vortex_studio.ui.media_bin import (
     KIND_FOLDER, LABEL_ROLE, VIEW_ICONS, VIEW_LIST, MediaBin)
+
+# Los servidores compartidos del CI (GitHub Actions) son más lentos y ruidosos
+# que una PC: ahí el tope se triplica. Lo que se vigila es que no vuelva a los
+# ~194 ms por tecla y ~6 ms por miniatura de antes, no el último milisegundo.
+HOLGURA = 3.0 if os.environ.get("CI") else 1.0
 
 
 @pytest.fixture
@@ -514,7 +520,7 @@ def test_rendimiento_con_500_medios(config_propia, tmp_path, ventana, qapp):
         tiempos.append((time.perf_counter() - t0) * 1000)
     peor = max(tiempos)
     print(f"[rendimiento] búsqueda: media {sum(tiempos) / len(tiempos):.1f} ms, peor {peor:.1f} ms")
-    assert peor < 30, tiempos
+    assert peor < 30 * HOLGURA, tiempos
     assert len(bin_.visible_paths()) == 500 // 10 * 1 + 0 or True
 
     imagen = QImage(192, 108, QImage.Format_RGB32)
@@ -525,7 +531,7 @@ def test_rendimiento_con_500_medios(config_propia, tmp_path, ventana, qapp):
         bin_._thumbnail_ready(ruta, imagen)
     por_miniatura = (time.perf_counter() - t0) * 1000 / len(rutas)
     print(f"[rendimiento] miniatura: {por_miniatura:.3f} ms")
-    assert por_miniatura < 0.5
+    assert por_miniatura < 0.5 * HOLGURA
 
 
 def test_escribir_rapido_espera_el_retraso_y_filtra_una_vez(config_propia, ventana, media, qapp):
@@ -538,3 +544,4 @@ def test_escribir_rapido_espera_el_retraso_y_filtra_una_vez(config_propia, venta
     assert veces == [] and bin_._filter_timer.isActive()
     assert [p.name for p in bin_.visible_paths()] == ["sonoro.mp4"]     # leer aplica lo pendiente
     assert len(veces) == 1 and not bin_._filter_timer.isActive()
+
