@@ -42,9 +42,9 @@ Every version's executables are in
 
 **Windows** (64-bit):
 
-- `VortexStudio-2.0.0-windows-x64-instalador.exe` installs it and adds it to
+- `VortexStudio-2.1.0-windows-x64-instalador.exe` installs it and adds it to
   the Start menu. No admin rights needed.
-- `VortexStudio-2.0.0-windows-x64-portable.zip` is the portable version:
+- `VortexStudio-2.1.0-windows-x64-portable.zip` is the portable version:
   unzip it and open `vortex-studio.exe`.
 
 The executables aren't signed, so Windows may warn through SmartScreen:
@@ -54,8 +54,8 @@ The executables aren't signed, so Windows may warn through SmartScreen:
 later; with PulseAudio or PipeWire, which every desktop ships):
 
 ```bash
-tar xzf VortexStudio-2.0.0-linux-x86_64.tar.gz
-cd VortexStudio-2.0.0-linux-x86_64
+tar xzf VortexStudio-2.1.0-linux-x86_64.tar.gz
+cd VortexStudio-2.1.0-linux-x86_64
 ./instalar.sh
 ```
 
