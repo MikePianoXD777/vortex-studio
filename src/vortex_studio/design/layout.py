@@ -9,8 +9,8 @@ Usa QtGui para medir texto (como el motor de Photo).
 
 Hilos: esto corre también en los hilos de render y de exportación (lo llama
 `link.resolved`). Se mide con `photo.text` (`QTextLayout` sobre un `QFont`
-suelto), nunca con un `QWidget` ni con el `QFontMetrics` de un dispositivo, que
-solo valen en el hilo de la interfaz. Si se cambia la forma de medir, que siga así.
+suelto), nunca con un widget ni con las métricas de fuente de un dispositivo,
+que solo valen en el hilo de la interfaz. Si se cambia la forma de medir, que siga así.
 """
 
 from __future__ import annotations
