@@ -44,6 +44,11 @@ fáciles de usar. La capacidad sí; la complejidad no.
 
 ## Descarga
 
+> **⚠️ Lee los pasos de tu sistema antes de instalar.** Vortex Studio se ofrece **tal cual, sin garantía**
+> (licencia MIT): lo instalas bajo tu propia responsabilidad. Guarda copia de tus proyectos y videos
+> importantes. Si algo no sale como dice aquí, pide ayuda en
+> [Issues](https://github.com/MikePianoXD777/vortex-studio/issues) antes de seguir.
+
 En [Releases](https://github.com/MikePianoXD777/vortex-studio/releases)
 están los ejecutables de cada versión.
 

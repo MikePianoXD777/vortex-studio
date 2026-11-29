@@ -43,6 +43,11 @@ easy to use. The capability, yes; the complexity, no.
 
 ## Download
 
+> **⚠️ Read the steps for your system before installing.** Vortex Studio is provided **as is, without
+> warranty** (MIT license): you install it at your own risk. Keep a copy of your important projects and
+> videos. If something doesn't go as described here, ask for help in
+> [Issues](https://github.com/MikePianoXD777/vortex-studio/issues) before going further.
+
 Every version's executables are in
 [Releases](https://github.com/MikePianoXD777/vortex-studio/releases).
 
